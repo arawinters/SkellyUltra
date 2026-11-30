@@ -334,6 +334,80 @@ async def test_delete_by_index_needs_matching_cluster(hass, setup_integration, d
     assert "hello.mp3" not in [x.name for x in device.files]
 
 
+async def test_two_deletes_keep_the_play_order(hass, setup_integration, device):
+    """Deleting renumbers the files after it; the order must follow them.
+
+    The 12 ft Skelly moves the files after a deleted one down a serial but
+    leaves the deleted file's entry in the play order. On the real device
+    the order [8, 16, 15, 14, ...] became [8, 14, 15, 14, ...] after
+    deleting 15 and then 14: a missing serial and one listed twice.
+    """
+    for name in ("chain.mp3", "loud.mp3", "louder.mp3"):
+        device.add_file(name)
+    await action(
+        hass,
+        "set_file_order",
+        filenames=[
+            "hello.mp3",
+            "louder.mp3",
+            "loud.mp3",
+            "chain.mp3",
+            "scream.mp3",
+            "laugh.mp3",
+        ],
+    )
+    assert device.file("louder.mp3").index == 6
+
+    await action(hass, "delete_file", filename="loud.mp3")
+    await action(hass, "delete_file", filename="chain.mp3")
+
+    # louder.mp3 went from 6 to 4, like marley-louder.mp3 from 16 to 14
+    assert device.file("louder.mp3").index == 4
+    assert device.file_names_in_order() == [
+        "hello.mp3",
+        "louder.mp3",
+        "scream.mp3",
+        "laugh.mp3",
+    ]
+    assert device.order == [1, 4, 3, 2]
+    coordinator = setup_integration.runtime_data.coordinator
+    assert coordinator.data["file_order"] == device.order
+
+
+async def test_delete_disabled_file_keeps_the_play_order(
+    hass, setup_integration, device
+):
+    """Deleting a file that isn't enabled still renumbers the ones after it."""
+    await action(hass, "set_file_order", filenames=["scream.mp3", "hello.mp3"])
+    await action(hass, "delete_file", filename="laugh.mp3")
+    assert device.file("scream.mp3").index == 2
+    assert device.file_names_in_order() == ["scream.mp3", "hello.mp3"]
+    assert device.order == [2, 1]
+
+
+def _info(file_index: int, cluster: int, name: str):
+    from custom_components.skelly_ultra.skelly_ultra_pkg import parser
+
+    return parser.FileInfoEvent(file_index, cluster, 0, 0, 1, 0, name, [])
+
+
+def test_enabled_files_skips_missing_and_repeated_serials():
+    """What a delete leaves behind: [1, 4, 5, 4] with no file 5."""
+    files = [_info(1, 1010, "a.mp3"), _info(4, 1040, "b.mp3")]
+    assert file_order.enabled_files(files, [1, 4, 5, 4]) == files
+
+
+def test_find_files_again_by_cluster_then_unique_name():
+    old = [_info(5, 1050, "a.mp3"), _info(6, 1060, "b.mp3"), _info(7, 1070, "c.mp3")]
+    new = [
+        _info(4, 1050, "a.mp3"),  # same cluster, new serial
+        _info(5, 9999, "b.mp3"),  # cluster changed, name is unique
+        _info(1, 1, "c.mp3"),  # two files named c.mp3, neither in place
+        _info(2, 2, "c.mp3"),
+    ]
+    assert file_order.find_files_again(new, old) == new[:2]
+
+
 async def test_delete_unknown_file(hass, setup_integration, device):
     with pytest.raises(HomeAssistantError, match="not found"):
         await action(hass, "delete_file", filename="nope.mp3")
