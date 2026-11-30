@@ -14,6 +14,7 @@ import { SkMediaBrowser } from "./components/sk-media-browser";
 import { SkTransferBar } from "./components/sk-transfer-bar";
 import { SkTransferSettings } from "./components/sk-transfer-settings";
 import { SkTtsForm } from "./components/sk-tts-form";
+import { SkUploadQueue } from "./components/sk-upload-queue";
 import {
 	ADD_FILE_DIALOG_ELEMENT,
 	CARD_EDITOR_ELEMENT,
@@ -28,6 +29,7 @@ import {
 	TRANSFER_BAR_ELEMENT,
 	TRANSFER_SETTINGS_ELEMENT,
 	TTS_FORM_ELEMENT,
+	UPLOAD_QUEUE_ELEMENT,
 } from "./constants";
 import { SkSkellyFiles } from "./panel/sk-skelly-files";
 import { SkellyUltraPanel } from "./panel/skelly-ultra-panel";
@@ -35,6 +37,7 @@ import { SkellyUltraPanel } from "./panel/skelly-ultra-panel";
 const ELEMENTS: [string, CustomElementConstructor][] = [
 	[FILE_TABLE_ELEMENT, SkFileTable],
 	[TRANSFER_BAR_ELEMENT, SkTransferBar],
+	[UPLOAD_QUEUE_ELEMENT, SkUploadQueue],
 	[CONFIRM_ELEMENT, SkConfirm],
 	[EDIT_DIALOG_ELEMENT, SkEditDialog],
 	[MEDIA_BROWSER_ELEMENT, SkMediaBrowser],

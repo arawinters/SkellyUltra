@@ -3,6 +3,18 @@ import { property, query, state } from "lit/decorators.js";
 import { live } from "lit/directives/live.js";
 import { errorMessage } from "../api/actions";
 import {
+	audioDuration,
+	type BatchEntry,
+	batchEntry,
+	batchSpace,
+	type EntryProblem,
+	entryProblems,
+	filesAfter,
+	MAX_FILES,
+	replacesFile,
+	uploadKbps,
+} from "../api/batch";
+import {
 	EXTENSION,
 	filenameOf,
 	filenameProblem,
@@ -12,6 +24,7 @@ import {
 	suggestStem,
 	urlFileName,
 } from "../api/filename";
+import { formatFree } from "../api/files";
 import {
 	MAX_UPLOAD_BYTES,
 	type MediaItem,
@@ -39,12 +52,39 @@ export type SendRequest = { filename: string } & (
 // the panel's business.
 export type SendHandler = (request: SendRequest) => void;
 
+// Several files picked in the Upload tab, with their names on the Skelly
+// (.mp3 included). The panel queues them, uploads each to Home Assistant
+// and sends them one after another; the dialog is closed by then.
+export type BatchSendHandler = (
+	files: { file: File; filename: string }[],
+) => void;
+
+// Reads a picked file's length in seconds (null if it can't), for the free
+// space check
+export type DurationReader = (file: File) => Promise<number | null>;
+
 export type AddFileTab = "upload" | "tts" | "media" | "url";
 
 const formatSize = (bytes: number): string =>
 	bytes < 1024 * 1024
 		? `${Math.max(1, Math.round(bytes / 1024))} KB`
 		: `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+
+// What a refused or failed upload to Home Assistant says
+export function uploadFailure(err: unknown): string {
+	if (err instanceof UploadError) {
+		if (err.status === 401 || err.status === 403) {
+			return strings.uploadFailed(strings.uploadNotAllowed);
+		}
+		if (err.status === 400) {
+			return strings.uploadFailed(strings.uploadRefused);
+		}
+		if (err.status === 413) {
+			return strings.uploadFailed(strings.uploadTooLarge);
+		}
+	}
+	return strings.uploadFailed(errorMessage(err));
+}
 
 const uploadMessage = (problem: UploadProblem): string =>
 	problem === "type"
@@ -56,6 +96,11 @@ const uploadMessage = (problem: UploadProblem): string =>
 // Picks a new file for the Skelly, from an upload, HA's media library or a
 // URL, with the name to store it under, in a native modal <dialog>. Send
 // uploads the file first if needed, then calls `send` and closes.
+//
+// The Upload tab also takes several files at once (picked or dropped). Each
+// gets a name from its filename, which can be changed; the whole batch is
+// checked against the Skelly's file limit and free space before Send, which
+// hands the files to `sendBatch` and closes.
 export class SkAddFileDialog extends LitElement {
 	@property({ attribute: false }) hass?: HomeAssistant;
 	@property({ attribute: false }) profile?: DeviceProfile;
@@ -66,6 +111,11 @@ export class SkAddFileDialog extends LitElement {
 	// Why sending isn't possible right now (e.g. a transfer is running)
 	@property({ attribute: false }) readOnlyReason?: string;
 	@property({ attribute: false }) send?: SendHandler;
+	@property({ attribute: false }) sendBatch?: BatchSendHandler;
+	// The Skelly's free space in KB (null if unknown), for a batch
+	@property({ attribute: false }) freeKb: number | null = null;
+	// Reads a picked file's length; replaced in tests
+	@property({ attribute: false }) readDuration: DurationReader = audioDuration;
 	// The Skelly's chunk size and bitrate overrides, changed right here
 	@property({ attribute: false }) transferSettings?: TransferSettings;
 
@@ -75,6 +125,8 @@ export class SkAddFileDialog extends LitElement {
 	// unless the user changed it
 	@state() private _suggested = "";
 	@state() private _file?: File;
+	// Several files picked at once; empty with one file (_file) or none
+	@state() private _batch: BatchEntry[] = [];
 	@state() private _url = "";
 	@state() private _media?: MediaItem;
 	@state() private _tts: TtsChangeDetail = { message: "" };
@@ -254,7 +306,34 @@ export class SkAddFileDialog extends LitElement {
 				outline-offset: 2px;
 			}
 
+			ol.batch {
+				margin: 12px 0 0;
+				padding: 0;
+				list-style: none;
+			}
+
+			ol.batch li {
+				padding: 8px 0;
+				border-bottom: 1px solid var(--divider-color);
+			}
+
+			button.remove {
+				display: inline-flex;
+				color: var(--secondary-text-color);
+				background: transparent;
+				border: none;
+				border-radius: 50%;
+				padding: 4px;
+				cursor: pointer;
+				--mdc-icon-size: 20px;
+			}
+
+			button.remove:hover {
+				background: var(--secondary-background-color);
+			}
+
 			.chosen {
+
 				font-weight: 500;
 				word-break: break-word;
 			}
@@ -321,6 +400,7 @@ export class SkAddFileDialog extends LitElement {
 		this._stem = "";
 		this._suggested = "";
 		this._file = undefined;
+		this._batch = [];
 		this._url = "";
 		this._media = undefined;
 		this._tts = { message: "" };
@@ -395,7 +475,11 @@ export class SkAddFileDialog extends LitElement {
 					@sk-tts-change=${this._onTtsChange}
 				></sk-tts-form>
 				${this._renderSource(tab)}
-				${this._renderName(profile)}
+				${
+					tab === "upload" && this._batch.length
+						? this._renderBatch(profile)
+						: this._renderName(profile)
+				}
 				<sk-transfer-settings
 					.hass=${this.hass}
 					.settings=${this.transferSettings}
@@ -416,7 +500,13 @@ export class SkAddFileDialog extends LitElement {
 					?disabled=${blocked !== undefined}
 					@click=${() => this._send(tab)}
 				>
-					${this._uploading ? strings.uploading : strings.send}
+					${
+						this._uploading
+							? strings.uploading
+							: tab === "upload" && this._batch.length
+								? strings.sendMany(this._batch.length)
+								: strings.send
+					}
 				</button>
 			</footer>
 		`;
@@ -486,11 +576,16 @@ export class SkAddFileDialog extends LitElement {
 						? html`<span class="chosen">
 								${strings.uploadChosen(file.name, formatSize(file.size))}
 							</span>`
-						: nothing
+						: this._batch.length
+							? html`<span class="chosen">
+									${strings.batchChosen(this._batch.length)}
+								</span>`
+							: nothing
 				}
 				<input
 					type="file"
 					accept="audio/*"
+					multiple
 					?disabled=${this._uploading}
 					@change=${this._onFileInput}
 				/>
@@ -549,7 +644,147 @@ export class SkAddFileDialog extends LitElement {
 		`;
 	}
 
+	// The list of picked files: a name each, what's wrong with it or that it
+	// replaces a file, and below it the file count and space the batch needs
+	private _renderBatch(profile: DeviceProfile) {
+		const max = profile.max_filename_length;
+		const problems = entryProblems(this._batch, max);
+		const after = filesAfter(this._batch, this.files);
+		const space = this._batchSpace();
+		const free = formatFree(this.freeKb);
+		return html`
+			<ol class="batch">
+				${this._batch.map((entry, i) => {
+					const problem = problems[i];
+					const replaces = !problem && replacesFile(entry, this.files);
+					const name = filenameOf(entry.stem);
+					return html`<li>
+						<div class="name">
+							<input
+								type="text"
+								class="stem"
+								autocomplete="off"
+								spellcheck="false"
+								aria-label=${strings.filenameLabel}
+								aria-invalid=${problem ? "true" : "false"}
+								.value=${live(entry.stem)}
+								?disabled=${this._uploading}
+								@input=${(ev: Event) => this._onBatchName(i, ev)}
+							/>
+							<span aria-hidden="true">${EXTENSION}</span>
+							<button
+								class="remove"
+								title=${strings.batchRemove(entry.file.name)}
+								aria-label=${strings.batchRemove(entry.file.name)}
+								@click=${() => this._removeFromBatch(i)}
+							>
+								<ha-icon icon="mdi:close"></ha-icon>
+							</button>
+						</div>
+						<div class="hint">
+							<span class="text ${problem ? "problem" : replaces ? "warning" : ""}">
+								${
+									problem
+										? this._entryMessage(problem, max)
+										: replaces
+											? strings.filenameReplaces
+											: strings.uploadChosen(
+													entry.file.name,
+													formatSize(entry.file.size),
+												)
+								}
+							</span>
+							<span class="counter">${nameLength(name)} / ${max}</span>
+						</div>
+					</li>`;
+				})}
+			</ol>
+			${
+				after > MAX_FILES
+					? html`<p class="notice problem" role="alert">
+							${strings.batchTooMany(after, MAX_FILES)}
+						</p>`
+					: nothing
+			}
+			${
+				free === null
+					? nothing
+					: html`<p
+							class="notice ${space.fits === false ? "problem" : "secondary"}"
+							role=${space.fits === false ? "alert" : nothing}
+						>
+							${
+								space.fits === false
+									? strings.batchNoSpace(formatFree(space.neededKb) ?? "", free)
+									: strings.batchSpace(formatFree(space.neededKb) ?? "", free)
+							}
+							${space.unknown ? strings.batchSpaceUnknown(space.unknown) : ""}
+						</p>`
+			}
+			<p class="notice secondary">${strings.uploadSaved}</p>
+		`;
+	}
+
+	private _entryMessage(problem: EntryProblem, max: number): string {
+		switch (problem) {
+			case "type":
+			case "size":
+			case "name":
+				return uploadMessage(problem);
+			case "slash":
+				return strings.filenameSlash;
+			case "long":
+				return strings.filenameLong(max);
+			case "empty":
+				return strings.filenameEmpty;
+			case "duplicate":
+				return strings.batchDuplicate;
+		}
+	}
+
+	// Files still being read count as unknown
+	private _batchSpace() {
+		const entries = this._batch.map((e) =>
+			e.duration === undefined ? { ...e, duration: null } : e,
+		);
+		return batchSpace(entries, uploadKbps(this.transferSettings), this.freeKb);
+	}
+
+	// Why the batch can't be sent, or undefined if it can
+	private _batchBlockedReason(profile: DeviceProfile): string | undefined {
+		if (
+			entryProblems(this._batch, profile.max_filename_length).some(
+				(p) => p !== undefined,
+			)
+		) {
+			return strings.batchFix;
+		}
+		const after = filesAfter(this._batch, this.files);
+		if (after > MAX_FILES) {
+			return strings.batchTooMany(after, MAX_FILES);
+		}
+		if (this._batch.some((e) => e.duration === undefined)) {
+			return strings.batchReading;
+		}
+		const space = this._batchSpace();
+		const free = formatFree(this.freeKb);
+		if (space.fits === false && free !== null) {
+			return strings.batchNoSpace(formatFree(space.neededKb) ?? "", free);
+		}
+		return undefined;
+	}
+
+	private _onBatchName(index: number, ev: Event) {
+		const stem = (ev.target as HTMLInputElement).value;
+		this._batch = this._batch.map((e, i) => (i === index ? { ...e, stem } : e));
+	}
+
+	private _removeFromBatch(index: number) {
+		this._batch = this._batch.filter((_, i) => i !== index);
+	}
+
 	// Why Send can't be pressed, or undefined if it can
+
 	private _blockedReason(
 		profile: DeviceProfile,
 		tab: AddFileTab,
@@ -563,6 +798,9 @@ export class SkAddFileDialog extends LitElement {
 		if (tab === "upload") {
 			if (!this.uploadTarget) {
 				return strings.uploadNoFolder;
+			}
+			if (this._batch.length) {
+				return this._batchBlockedReason(profile);
 			}
 			if (!this._file) {
 				return strings.uploadChoose;
@@ -662,12 +900,38 @@ export class SkAddFileDialog extends LitElement {
 
 	private _onFileInput(ev: Event) {
 		const input = ev.target as HTMLInputElement;
-		const file = input.files?.[0];
-		if (file) {
-			this._pickFile(file);
-		}
+		this._pickFiles([...(input.files ?? [])]);
 		// The same file can be picked again after a failed upload
 		input.value = "";
+	}
+
+	// One file is named in the name field; several get a list, with a name
+	// each. Picking again replaces what was picked.
+	private _pickFiles(files: File[]) {
+		if (files.length === 1) {
+			this._batch = [];
+			this._pickFile(files[0]);
+		} else if (files.length > 1) {
+			const max = this.profile?.max_filename_length ?? 0;
+			this._file = undefined;
+			this._error = undefined;
+			this._batch = files.map((file) => batchEntry(file, max));
+			this._suggest("");
+			this._readDurations(this._batch);
+		}
+	}
+
+	// Reads each picked file's length, for the free space check
+	private _readDurations(entries: BatchEntry[]) {
+		for (const entry of entries) {
+			void this.readDuration(entry.file)
+				.catch(() => null)
+				.then((duration) => {
+					this._batch = this._batch.map((e) =>
+						e.file === entry.file ? { ...e, duration } : e,
+					);
+				});
+		}
 	}
 
 	private _pickFile(file: File) {
@@ -690,9 +954,8 @@ export class SkAddFileDialog extends LitElement {
 	private _onDrop(ev: DragEvent) {
 		ev.preventDefault();
 		this._dragOver = false;
-		const file = ev.dataTransfer?.files[0];
-		if (file && !this._uploading) {
-			this._pickFile(file);
+		if (!this._uploading) {
+			this._pickFiles([...(ev.dataTransfer?.files ?? [])]);
 		}
 	}
 
@@ -711,6 +974,16 @@ export class SkAddFileDialog extends LitElement {
 			return;
 		}
 		let filePath: string;
+		if (tab === "upload" && this._batch.length) {
+			this.sendBatch?.(
+				this._batch.map((entry) => ({
+					file: entry.file,
+					filename: filenameOf(entry.stem),
+				})),
+			);
+			this.close();
+			return;
+		}
 		if (tab === "upload") {
 			const hass = this.hass;
 			const folder = this.uploadTarget;
@@ -726,7 +999,7 @@ export class SkAddFileDialog extends LitElement {
 				filePath = await uploadMedia(hass, folder, file, abort.signal);
 			} catch (err) {
 				if (!abort.signal.aborted) {
-					this._error = this._uploadError(err);
+					this._error = uploadFailure(err);
 				}
 				return;
 			} finally {
@@ -752,21 +1025,6 @@ export class SkAddFileDialog extends LitElement {
 		}
 		this.send?.({ filePath, filename });
 		this.close();
-	}
-
-	private _uploadError(err: unknown): string {
-		if (err instanceof UploadError) {
-			if (err.status === 401 || err.status === 403) {
-				return strings.uploadFailed(strings.uploadNotAllowed);
-			}
-			if (err.status === 400) {
-				return strings.uploadFailed(strings.uploadRefused);
-			}
-			if (err.status === 413) {
-				return strings.uploadFailed(strings.uploadTooLarge);
-			}
-		}
-		return strings.uploadFailed(errorMessage(err));
 	}
 
 	// Escape or close(): an upload still running is called off

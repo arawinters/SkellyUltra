@@ -290,6 +290,7 @@ For each device the panel shows its connection status, free space and files, wit
 - ✏️ **Edit** a file: which parts move, the eye icon, and each light's color, brightness, effect and color cycle. **Preview** plays the file with its saved settings.
 - ☑️ **Choose which files play, and in what order**: tick a file to add it to the play order, and drag the handle to move it
 - ➕ **Add a file** from your computer (**Upload**, administrators only), from Home Assistant's **Media library**, from a **URL**, or record it with any **Text to speech** engine. Uploaded files are kept in Media › My media › skelly_ultra, so you can send them again later.
+- 📚 **Add several files at once**: pick or drop several audio files on **Upload**. Each gets a name from its filename, which you can change, and the whole batch is checked against the device's 30-file limit and free space before anything is sent. The files are then sent one after another, with each file's status, **Retry** for any that failed, and **Cancel the rest**. Afterwards the files that played before keep their order, and the new files follow in the order you picked them. Keep the browser tab open until the batch is done; other pages of Home Assistant are fine.
 - 🗑️ **Delete** a file
 - 🔄 **Refresh** the file list from the device. **Details** shows each file's index and cluster.
 

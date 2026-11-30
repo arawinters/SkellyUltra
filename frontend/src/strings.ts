@@ -197,8 +197,26 @@ export const strings = {
 		`The name can be at most ${max} characters long, .mp3 included`,
 	filenameReplaces:
 		"Will replace the existing file; its lights, eye and movement settings are kept.",
-	uploadChoose: "Choose an audio file, or drop one here",
+	uploadChoose: "Choose audio files, or drop them here",
 	uploadChosen: (name: string, size: string) => `${name} (${size})`,
+	// Several files picked at once
+	batchChosen: (count: number) => `${count} files, sent one after another`,
+	batchRemove: (name: string) => `Take ${name} off the list`,
+	batchEmpty: "No files left on the list",
+	batchDuplicate: "Another file on the list has this name",
+	batchFix: "Fix the names marked on the list",
+	batchReading: "Reading the files…",
+	batchTooMany: (count: number, max: number) =>
+		`The Skelly would have ${count} files; it takes at most ${max}. Take some off the list, or delete files first.`,
+	batchSpace: (needed: string, free: string) =>
+		`The files need about ${needed}; ${free} free.`,
+	batchSpaceUnknown: (count: number) =>
+		count === 1
+			? "One file's size couldn't be told, so it isn't counted."
+			: `${count} files' sizes couldn't be told, so they aren't counted.`,
+	batchNoSpace: (needed: string, free: string) =>
+		`Not enough space on the Skelly: the files need about ${needed}, and ${free} is free.`,
+	sendMany: (count: number) => `Send ${count} files`,
 	uploadType: "That isn't an audio file.",
 	uploadName:
 		"Home Assistant doesn't take file names with ~, .. or slashes. Rename the file first.",
@@ -226,6 +244,31 @@ export const strings = {
 		`Couldn't send ${name}: ${message}`,
 	sent: (name: string) => `Sent ${name} to the Skelly`,
 	playNow: "Play",
+	// The queue of files being sent
+	queueSending: (current: number, total: number) =>
+		`Sending file ${current} of ${total}`,
+	queueStarting: (total: number) => `Sending ${total} files`,
+	queueStopping: "Stopping after the file being sent…",
+	queueSent: (done: number, total: number) => `Sent ${done} of ${total} files`,
+	queueFailedCount: (count: number) => `${count} failed`,
+	queueCancelledCount: (count: number) => `${count} cancelled`,
+	queueNote:
+		"Keep this browser tab open until all files are sent; other pages of Home Assistant are fine.",
+	queueCancel: "Cancel the rest",
+	queueRetry: "Retry",
+	queueRetryAll: "Retry all",
+	queueDismiss: "Dismiss",
+	queueStatus: {
+		queued: "Waiting",
+		preparing: "Uploading to Home Assistant…",
+		uploading: "Sending…",
+		done: "Sent",
+		failed: "Failed",
+		cancelled: "Cancelled",
+	},
+	queueReplaced: "replaced",
+	queueOrderFailed: (message: string) =>
+		`Couldn't put the play order right after the batch: ${message}`,
 	// Transfer settings
 	transferSettings: "Transfer settings",
 	chunkOverride: "Override chunk size",

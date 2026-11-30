@@ -12,8 +12,14 @@ import {
 	setFileOrder,
 	stopFile,
 } from "../api/actions";
-import { formatFree, orderedFiles, refreshFiles } from "../api/files";
+import {
+	formatFree,
+	listFiles,
+	orderedFiles,
+	refreshFiles,
+} from "../api/files";
 import { FilesSubscription } from "../api/files-subscription";
+import { uploadMedia } from "../api/media";
 import {
 	enabledIndices,
 	existingOnly,
@@ -28,10 +34,20 @@ import {
 	type SkellyDevice,
 	targetOf,
 } from "../api/types";
-import type {
-	SendHandler,
-	SendRequest,
-	SkAddFileDialog,
+import {
+	clearQueue,
+	queueOf,
+	runningQueue,
+	startQueue,
+	subscribeQueues,
+	UploadQueue,
+} from "../api/upload-queue";
+import {
+	type BatchSendHandler,
+	type SendHandler,
+	type SendRequest,
+	type SkAddFileDialog,
+	uploadFailure,
 } from "../components/sk-add-file-dialog";
 import type { SkConfirm } from "../components/sk-confirm";
 import type { SaveHandler, SkEditDialog } from "../components/sk-edit-dialog";
@@ -41,6 +57,7 @@ import type {
 	OrderEventDetail,
 	SkFileTable,
 } from "../components/sk-file-table";
+import type { QueueRetryDetail } from "../components/sk-upload-queue";
 import type { HomeAssistant } from "../ha-types";
 import { strings } from "../strings";
 import { sharedStyles } from "../styles";
@@ -125,9 +142,20 @@ export class SkSkellyFiles extends LitElement {
 	// A row is being dragged: the play order isn't written meanwhile
 	private _dragging = false;
 	private _highlightTimer?: ReturnType<typeof setTimeout>;
+	// Stops listening to the upload queues
+	private _unsubscribeQueues?: () => void;
+
+	connectedCallback(): void {
+		super.connectedCallback();
+		// A queue keeps running while the panel is away, and one to another
+		// Skelly blocks adding files here too
+		this._unsubscribeQueues = subscribeQueues(() => this.requestUpdate());
+	}
 
 	disconnectedCallback(): void {
 		super.disconnectedCallback();
+		this._unsubscribeQueues?.();
+		this._unsubscribeQueues = undefined;
 		clearTimeout(this._highlightTimer);
 		this._highlightTimer = undefined;
 		this._highlight = undefined;
@@ -391,6 +419,18 @@ export class SkSkellyFiles extends LitElement {
 				@sk-cancel=${this._cancelTransfer}
 			></sk-transfer-bar>
 			${
+				payload && queueOf(payload.entry_id)
+					? html`<sk-upload-queue
+							.snapshot=${queueOf(payload.entry_id)?.snapshot}
+							.transfer=${transfer}
+							.retryBlocked=${this._retryBlockedReason(live, payload)}
+							@sk-queue-cancel=${this._cancelQueue}
+							@sk-queue-retry=${this._retryQueue}
+							@sk-queue-dismiss=${this._dismissQueue}
+						></sk-upload-queue>`
+					: nothing
+			}
+			${
 				// While reading, "no files" may just mean they're not read yet
 				payload && !(reading && payload.files.length === 0)
 					? html`<sk-file-table
@@ -447,6 +487,8 @@ export class SkSkellyFiles extends LitElement {
 				.uploadTarget=${device.upload_target}
 				.readOnlyReason=${addBlocked}
 				.send=${this._sendNew}
+				.sendBatch=${this._sendBatch}
+				.freeKb=${payload?.capacity.free_kb ?? null}
 				.transferSettings=${payload?.transfer_settings}
 			></sk-add-file-dialog>
 			<sk-confirm></sk-confirm>
@@ -872,6 +914,13 @@ export class SkSkellyFiles extends LitElement {
 		if (payload.transfer.in_progress || this._sending !== undefined) {
 			return strings.addBusy;
 		}
+		// A batch is being sent, maybe started before the panel was shown
+		const queued = runningQueue();
+		if (queued !== undefined) {
+			return queued === payload.entry_id
+				? strings.addBusy
+				: strings.addBusyOther;
+		}
 		// One send at a time, also to another Skelly: the panel waits for
 		// each one's result
 		if (this.sendingTo !== undefined) {
@@ -958,7 +1007,91 @@ export class SkSkellyFiles extends LitElement {
 		);
 	}
 
+	// Queues the files picked in the add dialog and sends them one after
+	// another. The queue is kept outside this element, so it goes on while
+	// the panel is away.
+	private readonly _sendBatch: BatchSendHandler = (files) => {
+		const hass = this.hass;
+		const target = this._actionTarget;
+		const entryId = this._payload?.entry_id;
+		const folder = this.device?.upload_target;
+		if (!hass || !target || !entryId || !folder || !files.length) {
+			return;
+		}
+		if (runningQueue() !== undefined || this._sending !== undefined) {
+			// The Add button is disabled meanwhile, so this is a rare race
+			this._toast(strings.addBusy);
+			return;
+		}
+		const queue = new UploadQueue(files, {
+			upload: async (file, signal) => {
+				try {
+					return await uploadMedia(hass, folder, file, signal);
+				} catch (err) {
+					throw signal.aborted ? err : new Error(uploadFailure(err));
+				}
+			},
+			send: (filePath, filename) => sendFile(hass, target, filePath, filename),
+			files: () => listFiles(hass, target),
+			writeOrder: async (order) => {
+				// The device can't change the order while it plays a file, so a
+				// file we started is stopped first
+				const playing = this._playback.playing;
+				if (playing?.entry_id === entryId) {
+					try {
+						await stopFile(hass, target, playing.file_index);
+					} catch {
+						// Writing says why, if the device is still busy
+					}
+					this._playback.drop(playing);
+				}
+				await setFileOrder(hass, target, { file_indices: order });
+			},
+		});
+		void startQueue(entryId, queue);
+	};
+
+	private _cancelQueue(): void {
+		const entryId = this._payload?.entry_id;
+		if (entryId) {
+			queueOf(entryId)?.cancel();
+		}
+	}
+
+	private _retryQueue(ev: CustomEvent<QueueRetryDetail>): void {
+		const payload = this._payload;
+		if (!payload || this._retryBlockedReason(true, payload) !== undefined) {
+			return;
+		}
+		const queue = queueOf(payload.entry_id);
+		if (ev.detail.id === undefined) {
+			queue?.retryAll();
+		} else {
+			queue?.retry(ev.detail.id);
+		}
+	}
+
+	private _dismissQueue(): void {
+		const entryId = this._payload?.entry_id;
+		if (entryId) {
+			clearQueue(entryId);
+		}
+	}
+
+	// Why the queue's failed files can't be sent again right now, if they
+	// can't. Its own run going on doesn't stop a retry: it picks it up.
+	private _retryBlockedReason(
+		live: boolean,
+		payload: FilesPayload,
+	): string | undefined {
+		if (queueOf(payload.entry_id)?.running) {
+			return undefined;
+		}
+		return this._addBlockedReason(live, payload);
+	}
+
 	// Points out a file just added, for a moment
+
 	private async _showNew(entryId: string, fileIndex: number) {
 		clearTimeout(this._highlightTimer);
 		this._highlightTimer = undefined;
