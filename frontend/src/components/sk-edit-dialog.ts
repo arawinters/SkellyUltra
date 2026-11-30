@@ -4,12 +4,14 @@ import { live } from "lit/directives/live.js";
 import { errorMessage, type FileChanges } from "../api/actions";
 import {
 	ALL_PART,
+	CUSTOM_SCENE,
 	clampInt,
 	draftOf,
 	type FileDraft,
 	fileChanges,
 	hasChanges,
 	hexToRgb,
+	LIGHT_SCENES,
 	modeHasSpeed,
 	rgbToHex,
 	sameSettings,
@@ -412,10 +414,17 @@ export class SkEditDialog extends LitElement {
 				}
 				${this._renderMovements(profile, draft)}
 				${profile.eye_icons.length ? this._renderEyes(profile, draft) : nothing}
+				${draft.light_scene !== null ? this._renderScenes(draft) : nothing}
 				${profile.lights.map((channel) => {
 					const light = draft.lights.find((l) => l.channel === channel.channel);
 					return light
-						? this._renderLight(profile, channel.label, light)
+						? this._renderLight(
+								profile,
+								channel.label,
+								light,
+								draft.light_scene !== null &&
+									draft.light_scene !== CUSTOM_SCENE,
+							)
 						: nothing;
 				})}
 				${
@@ -501,10 +510,32 @@ export class SkEditDialog extends LitElement {
 		`;
 	}
 
+	private _renderScenes(draft: FileDraft) {
+		return html`
+			<h3 id="scene">${strings.editScene}</h3>
+			<div class="choices" role="group" aria-labelledby="scene">
+				${LIGHT_SCENES.map(
+					(scene, value) => html`<button
+						class="choice scene"
+						data-scene=${scene}
+						aria-pressed=${draft.light_scene === value ? "true" : "false"}
+						title=${strings.editSceneTitles[value]}
+						@click=${() => this._update({ light_scene: value })}
+					>
+						${strings.editSceneNames[value]}
+					</button>`,
+				)}
+			</div>
+		`;
+	}
+
+	// With a preset scene (sceneColors) the device shows the scene's colors,
+	// so the color and color cycle fields are left out: they'd do nothing.
 	private _renderLight(
 		profile: DeviceProfile,
 		label: string,
 		light: LightSettings,
+		sceneColors = false,
 	) {
 		const id = `light-${light.channel}`;
 		const set = (changes: Partial<LightSettings>) =>
@@ -545,6 +576,113 @@ export class SkEditDialog extends LitElement {
 						/>
 					</div>
 				</div>
+				${
+					sceneColors
+						? html`<p class="secondary scene-hint">${strings.editSceneHint}</p>`
+						: this._renderColor(id, light, set, number)
+				}
+				<div class="field">
+					<label for="${id}-mode">${strings.editEffect}</label>
+					<div class="inline">
+						<select
+							id="${id}-mode"
+							class="mode"
+							.value=${live(String(light.effect_mode))}
+							@change=${(ev: Event) =>
+								set({
+									effect_mode: Number((ev.target as HTMLSelectElement).value),
+								})}
+						>
+							${profile.light_modes.map(
+								// ?selected sets the first render (the select's
+								// value binding runs before its options exist);
+								// .value keeps later renders right
+								(mode, i) => html`<option
+									value=${i + 1}
+									?selected=${light.effect_mode === i + 1}
+								>
+									${mode}
+								</option>`,
+							)}
+						</select>
+					</div>
+				</div>
+				${
+					modeHasSpeed(profile, light.effect_mode)
+						? html`<div class="field">
+								<label for="${id}-speed">${strings.editSpeed}</label>
+								<div class="inline">
+									<span class="secondary speed-end">${strings.speedSlower}</span>
+									<input
+										id="${id}-speed"
+										class="speed"
+										type="range"
+										title=${strings.speedTitle}
+										min="0"
+										max=${maxSpeed}
+										.value=${live(String(light.effect_speed))}
+										@input=${(ev: Event) =>
+											set({
+												effect_speed: number(
+													ev,
+													0,
+													maxSpeed,
+													light.effect_speed,
+												),
+											})}
+									/>
+									<span class="secondary speed-end">${strings.speedFaster}</span>
+									<input
+										type="number"
+										class="speed-number"
+										aria-label=${strings.editSpeed}
+										min="0"
+										max=${maxSpeed}
+										.value=${live(String(light.effect_speed))}
+										@change=${(ev: Event) =>
+											set({
+												effect_speed: number(
+													ev,
+													0,
+													maxSpeed,
+													light.effect_speed,
+												),
+											})}
+									/>
+								</div>
+							</div>`
+						: nothing
+				}
+				${
+					sceneColors
+						? nothing
+						: html`<div class="field">
+								<span></span>
+								<label class="check">
+									<input
+										type="checkbox"
+										class="cycle"
+										.checked=${light.color_cycle}
+										@change=${(ev: Event) =>
+											set({
+												color_cycle: (ev.target as HTMLInputElement).checked,
+											})}
+									/>
+									${strings.editColorCycle}
+								</label>
+							</div>`
+				}
+			</fieldset>
+		`;
+	}
+
+	private _renderColor(
+		id: string,
+		light: LightSettings,
+		set: (changes: Partial<LightSettings>) => void,
+		number: (ev: Event, low: number, high: number, fallback: number) => number,
+	) {
+		return html`
 				<div class="field">
 					<label for="${id}-color">${strings.editColor}</label>
 					<div class="inline rgb">
@@ -579,89 +717,6 @@ export class SkEditDialog extends LitElement {
 						)}
 					</div>
 				</div>
-				<div class="field">
-					<label for="${id}-mode">${strings.editEffect}</label>
-					<div class="inline">
-						<select
-							id="${id}-mode"
-							class="mode"
-							.value=${live(String(light.effect_mode))}
-							@change=${(ev: Event) =>
-								set({
-									effect_mode: Number((ev.target as HTMLSelectElement).value),
-								})}
-						>
-							${profile.light_modes.map(
-								// ?selected sets the first render (the select's
-								// value binding runs before its options exist);
-								// .value keeps later renders right
-								(mode, i) => html`<option
-									value=${i + 1}
-									?selected=${light.effect_mode === i + 1}
-								>
-									${mode}
-								</option>`,
-							)}
-						</select>
-					</div>
-				</div>
-				${
-					modeHasSpeed(profile, light.effect_mode)
-						? html`<div class="field">
-								<label for="${id}-speed">${strings.editSpeed}</label>
-								<div class="inline">
-									<input
-										id="${id}-speed"
-										class="speed"
-										type="range"
-										min="0"
-										max=${maxSpeed}
-										.value=${live(String(light.effect_speed))}
-										@input=${(ev: Event) =>
-											set({
-												effect_speed: number(
-													ev,
-													0,
-													maxSpeed,
-													light.effect_speed,
-												),
-											})}
-									/>
-									<input
-										type="number"
-										class="speed-number"
-										aria-label=${strings.editSpeed}
-										min="0"
-										max=${maxSpeed}
-										.value=${live(String(light.effect_speed))}
-										@change=${(ev: Event) =>
-											set({
-												effect_speed: number(
-													ev,
-													0,
-													maxSpeed,
-													light.effect_speed,
-												),
-											})}
-									/>
-								</div>
-							</div>`
-						: nothing
-				}
-				<div class="field">
-					<span></span>
-					<label class="check">
-						<input
-							type="checkbox"
-							class="cycle"
-							.checked=${light.color_cycle}
-							@change=${(ev: Event) =>
-								set({ color_cycle: (ev.target as HTMLInputElement).checked })}
-						/>
-						${strings.editColorCycle}
-					</label>
-				</div>
-			</fieldset>
 		`;
 	}
 

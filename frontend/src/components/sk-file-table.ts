@@ -3,6 +3,7 @@ import { property } from "lit/decorators.js";
 import { live } from "lit/directives/live.js";
 import { repeat } from "lit/directives/repeat.js";
 import Sortable, { type SortableEvent } from "sortablejs";
+import { SCENE_COLORS } from "../api/edit";
 import type { FileRow } from "../api/files";
 import { enabledIndices, sameOrder, toggleInOrder } from "../api/order";
 import type { DeviceProfile, FileEntry, LightSettings } from "../api/types";
@@ -191,6 +192,11 @@ export class SkFileTable extends LitElement {
 				background: conic-gradient(red, yellow, lime, cyan, blue, magenta, red) !important;
 			}
 
+			/* A preset light scene: its two colors, half and half when still */
+			.swatch.scene {
+				background: linear-gradient(135deg, var(--sk-c1) 50%, var(--sk-c2) 50%);
+			}
+
 			@media (prefers-reduced-motion: no-preference) {
 				.swatch.strobe {
 					animation: strobe 0.6s steps(1, end) infinite;
@@ -198,6 +204,59 @@ export class SkFileTable extends LitElement {
 
 				.swatch.pulse {
 					animation: pulse 2s ease-in-out infinite;
+				}
+
+				/* Scenes move between their colors as the device does: Static
+				   switches, Pulse fades, Strobe flashes each color in turn */
+				.swatch.scene.scene-switch,
+				.swatch.scene.scene-fade,
+				.swatch.scene.scene-strobe {
+					background: var(--sk-c1);
+					animation-duration: var(--sk-duration, 2s);
+					animation-iteration-count: infinite;
+				}
+
+				.swatch.scene.scene-switch {
+					animation-name: scene-switch;
+					animation-timing-function: steps(1, end);
+				}
+
+				.swatch.scene.scene-fade {
+					animation-name: scene-fade;
+					animation-timing-function: ease-in-out;
+				}
+
+				.swatch.scene.scene-strobe {
+					animation-name: scene-strobe;
+					animation-timing-function: steps(1, end);
+				}
+			}
+
+			@keyframes scene-switch {
+				50% {
+					background: var(--sk-c2);
+				}
+			}
+
+			@keyframes scene-fade {
+				0%,
+				100% {
+					background: var(--sk-c1);
+				}
+				50% {
+					background: var(--sk-c2);
+				}
+			}
+
+			@keyframes scene-strobe {
+				25% {
+					background: transparent;
+				}
+				50% {
+					background: var(--sk-c2);
+				}
+				75% {
+					background: transparent;
 				}
 			}
 
@@ -436,6 +495,7 @@ export class SkFileTable extends LitElement {
 											${this._renderSwatch(
 												light.label,
 												file.lights.find((l) => l.channel === light.channel),
+												file.light_scene,
 											)}
 										</td>`,
 								)}
@@ -502,6 +562,7 @@ export class SkFileTable extends LitElement {
 											this._renderSwatch(
 												light.label,
 												file.lights.find((l) => l.channel === light.channel),
+												file.light_scene,
 											),
 										)}
 									</span>
@@ -838,9 +899,16 @@ export class SkFileTable extends LitElement {
 			: html`<span title=${strings.positionTitle(position)}>${position}</span>`;
 	}
 
-	private _renderSwatch(label: string, light: LightSettings | undefined) {
+	private _renderSwatch(
+		label: string,
+		light: LightSettings | undefined,
+		scene: number | null = null,
+	) {
 		if (!light) {
 			return nothing;
+		}
+		if (light.brightness > 0 && scene !== null && SCENE_COLORS[scene]) {
+			return this._renderSceneSwatch(label, light, scene);
 		}
 		if (light.brightness === 0) {
 			return html`<span
@@ -876,6 +944,47 @@ export class SkFileTable extends LitElement {
 			title=${title}
 			aria-label=${title}
 			style="background-color: rgb(${r}, ${g}, ${b}); opacity: ${opacity}"
+		></span>`;
+	}
+
+	// A light in a preset scene shows the scene's two colors instead of its
+	// own color, which the device ignores then
+	private _renderSceneSwatch(
+		label: string,
+		light: LightSettings,
+		scene: number,
+	) {
+		const mode =
+			this.profile?.light_modes[light.effect_mode - 1] ??
+			String(light.effect_mode);
+		const motion = MODE_ANIMATIONS[mode.toLowerCase()];
+		const title = strings.lightSceneTitle(
+			label,
+			strings.editSceneNames[scene] ?? String(scene),
+			mode,
+			light.brightness,
+		);
+		// Static switches at a fixed rate on the device; the moving modes
+		// follow the effect speed (higher is faster)
+		const maxSpeed = this.profile?.max_effect_speed || 254;
+		const slowness =
+			1 - Math.min(Math.max(light.effect_speed, 0), maxSpeed) / maxSpeed;
+		const duration = motion ? 0.6 + 3.4 * slowness : 2;
+		const animation =
+			motion === "pulse"
+				? "scene-fade"
+				: motion === "strobe"
+					? "scene-strobe"
+					: "scene-switch";
+		const opacity = 0.35 + (0.65 * Math.min(light.brightness, 255)) / 255;
+		const [c1, c2] = SCENE_COLORS[scene];
+		return html`<span
+			class="swatch scene ${animation}"
+			data-scene=${scene}
+			role="img"
+			title=${title}
+			aria-label=${title}
+			style="--sk-c1: ${c1}; --sk-c2: ${c2}; --sk-duration: ${duration.toFixed(2)}s; opacity: ${opacity}"
 		></span>`;
 	}
 

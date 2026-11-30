@@ -15,4 +15,10 @@ export const sharedStyles = css`
 	.secondary {
 		color: var(--secondary-text-color);
 	}
+
+	/* "Slower" and "Faster" at the ends of an effect speed slider */
+	.speed-end {
+		font-size: 12px;
+		white-space: nowrap;
+	}
 `;

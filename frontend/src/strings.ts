@@ -73,6 +73,12 @@ export const strings = {
 			colorCycle ? "color cycle" : `RGB ${rgb.join(", ")}`
 		}, brightness ${brightness}`,
 	lightOff: (label: string) => `${label}: off`,
+	lightSceneTitle: (
+		label: string,
+		scene: string,
+		mode: string,
+		brightness: number,
+	) => `${label}: ${scene} scene, ${mode}, brightness ${brightness}`,
 	play: "Play",
 	stop: "Stop",
 	delete: "Delete",
@@ -112,7 +118,20 @@ export const strings = {
 	editColor: "Color",
 	editEffect: "Effect",
 	editSpeed: "Effect speed",
+	speedSlower: "Slower",
+	speedFaster: "Faster",
+	speedTitle:
+		"How fast the effect runs: strobe flashes, or pulse fades, faster to the right",
 	editColorCycle: "Color cycle",
+	editScene: "Light scene",
+	editSceneNames: ["Custom", "Halloween", "Christmas"] as const,
+	editSceneTitles: [
+		"Each light shows its own color",
+		"Alternates orange and purple",
+		"Alternates red and green",
+	] as const,
+	editSceneHint:
+		"The scene's colors replace the light's color. The effect sets how they change: Static switches, Strobe flashes, Pulse fades.",
 	editPreview: "Preview",
 	editPreviewTitle: "Play the file with its saved settings",
 	editNothing: "Nothing changed yet",

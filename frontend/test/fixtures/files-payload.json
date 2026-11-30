@@ -89,7 +89,8 @@
 					"rgb": [0, 0, 255],
 					"color_cycle": true
 				}
-			]
+			],
+			"light_scene": 0
 		},
 		{
 			"name": "laugh.mp3",
@@ -116,7 +117,8 @@
 					"rgb": [255, 0, 0],
 					"color_cycle": false
 				}
-			]
+			],
+			"light_scene": 0
 		}
 	],
 	"transfer": {

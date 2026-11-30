@@ -242,6 +242,36 @@ describe("panel", () => {
 		expect(swatches[1].classList.contains("cycle")).toBe(true);
 	});
 
+	it("shows a light scene's two colors in the swatch, moving like its effect", async () => {
+		const halloween: FilesPayload = {
+			...idlePayload,
+			files: idlePayload.files.map((f) =>
+				f.file_index === 1 ? { ...f, light_scene: 1 } : f,
+			),
+		};
+		const { hass } = fakeHass(one, halloween);
+		const panel = await showPanel(hass);
+
+		const [torso, head] = [
+			...row(panel, 1).querySelectorAll(".swatch"),
+		] as HTMLElement[];
+		// hello.mp3: torso Static, head Pulse at speed 200
+		expect(torso.classList.contains("scene")).toBe(true);
+		expect(torso.classList.contains("scene-switch")).toBe(true);
+		expect(torso.getAttribute("title")).toBe(
+			"Torso Light: Halloween scene, Static, brightness 255",
+		);
+		expect(torso.getAttribute("style")).toContain("--sk-c1: #fd942a");
+		expect(torso.getAttribute("style")).toContain("--sk-c2: #7637fd");
+		expect(head.classList.contains("scene-fade")).toBe(true);
+		expect(head.classList.contains("cycle")).toBe(false);
+		// Faster effects animate faster: 200 of 254 is about 1.32 s a cycle
+		expect(head.getAttribute("style")).toContain("--sk-duration: 1.32s");
+		// A file with the custom scene keeps its own color
+		const laugh = row(panel, 2).querySelector(".swatch") as HTMLElement;
+		expect(laugh.classList.contains("scene")).toBe(false);
+	});
+
 	it("plays and stops a file", async () => {
 		const { hass } = fakeHass(one);
 		const panel = await showPanel(hass);
@@ -1156,6 +1186,68 @@ describe("panel", () => {
 			);
 			expect(edDialog(panel).open).toBe(false);
 			expect(messages).toContain("Saved hello.mp3");
+		});
+
+		it("labels which way the effect speed goes", async () => {
+			const { hass } = fakeHass(one);
+			const panel = await showPanel(hass);
+			await openEditor(panel);
+			// hello.mp3's head light pulses, so it has a speed slider
+			const head = ed(panel).querySelector(
+				'fieldset[data-channel="1"]',
+			) as HTMLElement;
+			const ends = [...head.querySelectorAll(".speed-end")].map((e) =>
+				e.textContent?.trim(),
+			);
+			expect(ends).toEqual(["Slower", "Faster"]);
+			expect(
+				head.querySelector("input.speed")?.getAttribute("title"),
+			).toContain("faster to the right");
+		});
+
+		it("sets a light scene, and hides the color fields it overrides", async () => {
+			const { hass } = fakeHass(one);
+			const panel = await showPanel(hass);
+			await openEditor(panel);
+			const light = () =>
+				ed(panel).querySelector('fieldset[data-channel="0"]') as HTMLElement;
+			expect(light().querySelector("input.color")).not.toBeNull();
+			expect(light().querySelector("input.cycle")).not.toBeNull();
+			expect(
+				edButton(panel, 'button.scene[data-scene="custom"]').getAttribute(
+					"aria-pressed",
+				),
+			).toBe("true");
+
+			edButton(panel, 'button.scene[data-scene="halloween"]').click();
+			await flush(panel);
+			expect(light().querySelector("input.color")).toBeNull();
+			expect(light().querySelector("input.cycle")).toBeNull();
+			expect(light().querySelector("select.mode")).not.toBeNull();
+			expect(light().textContent).toContain("Pulse fades");
+
+			edButton(panel, "button.save").click();
+			await flush(panel);
+			expect(hass.callService).toHaveBeenLastCalledWith(
+				"skelly_ultra",
+				"edit_file",
+				{ device_id: DEVICE_ID, filename: "hello.mp3", light_scene: 1 },
+				undefined,
+				false,
+				false,
+			);
+		});
+
+		it("has no scene choice on firmware without scenes", async () => {
+			const noScenes: FilesPayload = {
+				...idlePayload,
+				files: idlePayload.files.map((f) => ({ ...f, light_scene: null })),
+			};
+			const { hass } = fakeHass(one, noScenes);
+			const panel = await showPanel(hass);
+			await openEditor(panel);
+			expect(ed(panel).querySelector("button.scene")).toBeNull();
+			expect(ed(panel).querySelector("input.color")).not.toBeNull();
 		});
 
 		it("shows a failed save in the dialog and keeps the changes", async () => {

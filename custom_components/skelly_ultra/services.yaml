@@ -255,6 +255,19 @@ edit_file:
       example: '[{"channel": 0, "rgb": [255, 0, 0], "effect_mode": "Pulse", "effect_speed": 200}]'
       selector:
         object:
+    light_scene:
+      name: Light scene
+      description: >-
+        custom uses each light's own color. halloween alternates orange and purple, and christmas alternates red and green,
+        ignoring the lights' colors; the light's effect mode sets how (Static switches, Strobe flashes, Pulse fades) and its
+        effect speed how fast. Only on firmware with light scenes (12ft Skelly, Lethal Lily, Ultra Skelly v2, Ultra Santa).
+      example: "halloween"
+      selector:
+        select:
+          options:
+            - custom
+            - halloween
+            - christmas
 
 set_file_order:
   name: Set file order
