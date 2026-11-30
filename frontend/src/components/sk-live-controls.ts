@@ -560,9 +560,11 @@ export class SkLiveControls extends LitElement {
 					? html`<div class="row">
 							<label class="slider">
 								${strings.editSpeed}
+								<span class="secondary speed-end">${strings.speedSlower}</span>
 								<input
 									type="range"
 									class="speed"
+									title=${strings.speedTitle}
 									min="0"
 									max=${profile.max_effect_speed}
 									?disabled=${disabled || !usable(speedState)}
@@ -577,6 +579,7 @@ export class SkLiveControls extends LitElement {
 										);
 									}}
 								/>
+								<span class="secondary speed-end">${strings.speedFaster}</span>
 							</label>
 						</div>`
 					: nothing

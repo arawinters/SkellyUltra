@@ -21,6 +21,13 @@ export const ALL_PART = "all";
 export const LIGHT_SCENES = ["custom", "halloween", "christmas"] as const;
 export const CUSTOM_SCENE = 0;
 
+// The two colors a preset scene alternates, as the phone app shows them
+// (PROTOCOL.md, "Lights and scenes"), by scene value
+export const SCENE_COLORS: Record<number, [string, string]> = {
+	1: ["#fd942a", "#7637fd"], // Halloween: orange, purple
+	2: ["#960100", "#036400"], // Christmas: red, green
+};
+
 export function draftOf(file: FileEntry): FileDraft {
 	return {
 		movements: [...file.movements],

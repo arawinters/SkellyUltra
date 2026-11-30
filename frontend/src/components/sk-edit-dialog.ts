@@ -612,10 +612,12 @@ export class SkEditDialog extends LitElement {
 						? html`<div class="field">
 								<label for="${id}-speed">${strings.editSpeed}</label>
 								<div class="inline">
+									<span class="secondary speed-end">${strings.speedSlower}</span>
 									<input
 										id="${id}-speed"
 										class="speed"
 										type="range"
+										title=${strings.speedTitle}
 										min="0"
 										max=${maxSpeed}
 										.value=${live(String(light.effect_speed))}
@@ -629,6 +631,7 @@ export class SkEditDialog extends LitElement {
 												),
 											})}
 									/>
+									<span class="secondary speed-end">${strings.speedFaster}</span>
 									<input
 										type="number"
 										class="speed-number"
