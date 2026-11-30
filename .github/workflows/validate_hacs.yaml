@@ -1,10 +1,14 @@
 name: Validate for HACS
 
 on:
+  # Only for what's headed upstream: merges to main, PRs into main, and
+  # releases (or a manual run). Other branch pushes skip these validators.
   push:
+    branches: [main]
   pull_request:
-  schedule:
-    - cron: "0 0 * * *"
+    branches: [main]
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions: {}
