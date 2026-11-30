@@ -31,6 +31,7 @@ from .helpers import (
 )
 from .skelly_ultra_pkg import parser
 from .skelly_ultra_pkg.client import ConnectionLostError
+from .skelly_ultra_pkg.constants import LightScene
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -77,6 +78,8 @@ class FileSettings:
     action: int | None = None
     eye_icon: int | None = None
     lights: dict[int, LightSettings] = field(default_factory=dict)
+    # Light scene (LightScene value). Scene firmware only; it goes out in F1.
+    scene: int | None = None
 
 
 def settings_from_file_info(
@@ -105,6 +108,7 @@ def settings_from_file_info(
         action=file_info.action,
         eye_icon=file_info.eye_icon if profile.get("has_eye_image") else None,
         lights=lights,
+        scene=int(file_info.scene) if file_info.scene is not None else None,
     )
 
 
@@ -169,11 +173,19 @@ async def _async_apply(
     if settings.eye_icon is not None and profile.get("has_eye_image"):
         await paced(client.set_eye_icon(settings.eye_icon, cluster, filename))
 
-    if settings.lights and lighting is not None:
+    # The scene only goes out in F1, which needs lighting (scene firmware).
+    # Without lighting a scene in settings is skipped: the file keeps its own.
+    if lighting is not None and (settings.lights or settings.scene is not None):
+        scene = lighting.scene if settings.scene is None else settings.scene
         lights = _full_lighting(profile, lighting.lights, settings.lights)
         if lights is not None:
-            await paced(client.set_all_lights(lights, cluster, lighting.scene))
+            await paced(client.set_all_lights(lights, cluster, scene))
             return
+        if scene != lighting.scene:
+            raise HomeAssistantError(
+                "Can't change the light scene: the file's light settings "
+                "aren't complete, so they can't be sent with it"
+            )
 
     for channel, light in sorted(settings.lights.items()):
         if light.brightness is not None:
@@ -403,6 +415,8 @@ def diff_file_settings(current: FileSettings, wanted: FileSettings) -> FileSetti
         changes.action = wanted.action
     if wanted.eye_icon is not None and wanted.eye_icon != current.eye_icon:
         changes.eye_icon = wanted.eye_icon
+    if wanted.scene is not None and wanted.scene != current.scene:
+        changes.scene = wanted.scene
 
     for channel, want in wanted.lights.items():
         have = current.lights.get(channel, LightSettings())
@@ -449,6 +463,23 @@ def _light_mode_number(profile: dict, mode: Any, channel: int) -> int:
     )
 
 
+def _light_scene_number(scene: Any) -> int:
+    """Return the LightScene value for a scene name (custom, halloween,
+    christmas) or number (0-2)."""
+    names = [s.name.lower() for s in LightScene]
+    if isinstance(scene, str) and not scene.strip().isdigit():
+        try:
+            return LightScene[scene.strip().upper()].value
+        except KeyError:
+            raise HomeAssistantError(
+                f'Unknown light_scene "{scene}"; use one of {", ".join(names)} '
+                f"or 0-{len(names) - 1}"
+            ) from None
+    return _int_in_range(
+        scene, 0, len(names) - 1, f"light_scene ({', '.join(names)})"
+    )
+
+
 def _int_in_range(value: Any, low: int, high: int, what: str) -> int:
     """Return value as an int, raising if it isn't a whole number in [low, high]."""
     if isinstance(value, bool):
@@ -481,6 +512,9 @@ def settings_from_edit_request(profile: dict, data: dict[str, Any]) -> FileSetti
         if not profile.get("has_eye_image") or not icons:
             raise HomeAssistantError("This device has no eye icons")
         settings.eye_icon = _int_in_range(eye_icon, 1, len(icons), "eye_icon")
+
+    if (light_scene := data.get("light_scene")) is not None:
+        settings.scene = _light_scene_number(light_scene)
 
     lights = data.get("lights")
     if lights is None:
@@ -653,6 +687,12 @@ async def async_edit_file(
     async with coordinator.action_lock:
         file_list = await async_load_file_list_for_change(adapter, coordinator)
         file_info = find_file(file_list, filename, file_index, cluster)
+        lighting = file_lighting_state(coordinator, profile, file_info)
+        if wanted.scene is not None and lighting is None:
+            raise HomeAssistantError(
+                "This device's firmware has no light scenes, so light_scene "
+                "can't be set"
+            )
 
         current = settings_from_file_info(profile, file_info)
         # Compare speeds even for static lights, where settings_from_file_info
@@ -672,7 +712,7 @@ async def async_edit_file(
                 file_info.cluster,
                 file_info.name,
                 changes,
-                lighting=file_lighting_state(coordinator, profile, file_info),
+                lighting=lighting,
             )
         except Exception:
             # Some writes may have landed; show what the device has now

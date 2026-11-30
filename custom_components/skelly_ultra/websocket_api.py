@@ -264,6 +264,8 @@ def _file_payload(profile: dict, file_info: Any, enabled: bool) -> dict[str, Any
         "movement_bits": file_info.action,
         "eye_icon": file_info.eye_icon if profile.get("has_eye_image") else None,
         "lights": lights,
+        # LightScene value; None when the firmware has no scenes
+        "light_scene": int(file_info.scene) if file_info.scene is not None else None,
     }
 
 

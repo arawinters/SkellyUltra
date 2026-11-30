@@ -124,6 +124,7 @@ async def test_list_files(hass, setup_integration, device, hass_ws_client):
                 "color_cycle": True,
             },
         ],
+        "light_scene": 0,  # LightScene.CUSTOM
     }
     assert files["laugh.mp3"]["enabled"] is False
 

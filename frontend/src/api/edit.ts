@@ -9,10 +9,17 @@ export interface FileDraft {
 	movements: string[];
 	eye_icon: number | null;
 	lights: LightSettings[];
+	light_scene: number | null;
 }
 
 // The movement part that moves everything at once
 export const ALL_PART = "all";
+
+// The device's light scenes (LightScene in the integration), by value. With
+// a preset scene the device alternates its two built-in colors and ignores
+// each light's color and color cycle.
+export const LIGHT_SCENES = ["custom", "halloween", "christmas"] as const;
+export const CUSTOM_SCENE = 0;
 
 export function draftOf(file: FileEntry): FileDraft {
 	return {
@@ -22,6 +29,7 @@ export function draftOf(file: FileEntry): FileDraft {
 			...light,
 			rgb: [...light.rgb] as [number, number, number],
 		})),
+		light_scene: file.light_scene ?? null,
 	};
 }
 
@@ -63,6 +71,12 @@ export function fileChanges(
 	}
 	if (draft.eye_icon !== null && draft.eye_icon !== original.eye_icon) {
 		changes.eye_icon = draft.eye_icon;
+	}
+	if (
+		draft.light_scene !== null &&
+		draft.light_scene !== original.light_scene
+	) {
+		changes.light_scene = draft.light_scene;
 	}
 	const lights: NonNullable<FileChanges["lights"]> = [];
 	for (const light of draft.lights) {

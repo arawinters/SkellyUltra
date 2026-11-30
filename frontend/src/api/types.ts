@@ -22,6 +22,7 @@ export interface FileEntry {
 	movement_bits: number; // the raw value from the device
 	eye_icon: number | null; // 1-based; null on profiles without eye icons
 	lights: LightSettings[];
+	light_scene: number | null; // LIGHT_SCENES index; null without scene firmware
 }
 
 export interface MovementInfo {

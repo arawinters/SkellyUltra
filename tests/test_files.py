@@ -444,6 +444,70 @@ async def test_edit_file_lights_go_in_one_f1_that_keeps_the_scene(
     ), "the channel left out is sent as it was"
 
 
+@pytest.mark.parametrize(
+    ("light_scene", "expected"),
+    [
+        ("halloween", LightScene.HALLOWEEN),
+        ("Christmas", LightScene.CHRISTMAS),
+        (2, LightScene.CHRISTMAS),
+        ("1", LightScene.HALLOWEEN),
+    ],
+)
+async def test_edit_file_sets_the_light_scene_in_one_f1(
+    hass, setup_integration, device, light_scene, expected
+):
+    """The scene goes out in F1 with the file's lights as they were."""
+    f = device.file("scream.mp3")
+    lights_before = list(f.lights)
+    device.writes.clear()
+
+    await action(hass, "edit_file", filename="scream.mp3", light_scene=light_scene)
+
+    assert f.scene == expected
+    assert len(light_writes(device, ALL_LIGHTS)) == 1
+    assert not light_writes(device, *PER_CHANNEL_LIGHTS)
+    assert f.lights == lights_before, "the lights are sent unchanged"
+    assert device.live_scene == LightScene.CUSTOM, "live settings untouched"
+
+
+async def test_edit_file_scene_and_lights_go_out_together(
+    hass, halloween_scream, setup_integration, device
+):
+    """Back to custom with a new color and a pulse, in a single F1."""
+    f = halloween_scream
+    device.writes.clear()
+
+    await action(
+        hass,
+        "edit_file",
+        filename="scream.mp3",
+        light_scene="custom",
+        lights={"channel": 0, "rgb": [0, 255, 0], "effect_mode": "Pulse"},
+    )
+
+    assert f.scene == LightScene.CUSTOM
+    assert len(light_writes(device, ALL_LIGHTS)) == 1
+    assert f.lights[0].rgb == (0, 255, 0)
+    assert f.lights[0].effect_type == 3
+
+
+async def test_edit_file_unchanged_scene_sends_nothing(
+    hass, halloween_scream, setup_integration, device
+):
+    device.writes.clear()
+    await action(hass, "edit_file", filename="scream.mp3", light_scene="halloween")
+    assert not light_writes(device, ALL_LIGHTS, *PER_CHANNEL_LIGHTS)
+
+
+async def test_edit_file_scene_refused_without_scene_firmware(
+    hass, firmware_v66, setup_integration, device
+):
+    device.writes.clear()
+    with pytest.raises(HomeAssistantError, match="no light scenes"):
+        await action(hass, "edit_file", filename="scream.mp3", light_scene="halloween")
+    assert not light_writes(device, ALL_LIGHTS, *PER_CHANNEL_LIGHTS)
+
+
 async def test_edit_file_lights_per_channel_on_v66(
     hass, firmware_v66, setup_integration, device
 ):
@@ -541,6 +605,8 @@ async def test_edit_file_color_cycle_keeps_color(hass, setup_integration, device
             r"rgb must be \[r, g, b\]",
         ),
         ({"filename": "hello.mp3", "movements": ["tail"]}, "Unknown movement"),
+        ({"filename": "hello.mp3", "light_scene": "easter"}, "Unknown light_scene"),
+        ({"filename": "hello.mp3", "light_scene": 3}, "light_scene .* must be 0-2"),
         (
             {"filename": "hello.mp3", "file_index": 1, "eye_icon": 2},
             "Cannot specify both",

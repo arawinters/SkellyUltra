@@ -75,6 +75,21 @@ describe("fileChanges", () => {
 		expect(fileChanges(draftOf(noEye), draftOf(noEye))).toEqual({});
 	});
 
+	it("sends the light scene only when it changed", () => {
+		const draft = draftOf(file);
+		expect(draft.light_scene).toBe(0);
+		draft.light_scene = 1;
+		expect(fileChanges(draftOf(file), draft)).toEqual({ light_scene: 1 });
+		draft.light_scene = 0;
+		expect(fileChanges(draftOf(file), draft)).toEqual({});
+	});
+
+	it("leaves out the light scene on firmware without scenes", () => {
+		const noScene = { ...file, light_scene: null };
+		expect(draftOf(noScene).light_scene).toBeNull();
+		expect(fileChanges(draftOf(noScene), draftOf(noScene))).toEqual({});
+	});
+
 	it("doesn't share arrays with the file it copied", () => {
 		const draft = draftOf(file);
 		draft.lights[0].rgb[0] = 7;

@@ -1158,6 +1158,51 @@ describe("panel", () => {
 			expect(messages).toContain("Saved hello.mp3");
 		});
 
+		it("sets a light scene, and hides the color fields it overrides", async () => {
+			const { hass } = fakeHass(one);
+			const panel = await showPanel(hass);
+			await openEditor(panel);
+			const light = () =>
+				ed(panel).querySelector('fieldset[data-channel="0"]') as HTMLElement;
+			expect(light().querySelector("input.color")).not.toBeNull();
+			expect(light().querySelector("input.cycle")).not.toBeNull();
+			expect(
+				edButton(panel, 'button.scene[data-scene="custom"]').getAttribute(
+					"aria-pressed",
+				),
+			).toBe("true");
+
+			edButton(panel, 'button.scene[data-scene="halloween"]').click();
+			await flush(panel);
+			expect(light().querySelector("input.color")).toBeNull();
+			expect(light().querySelector("input.cycle")).toBeNull();
+			expect(light().querySelector("select.mode")).not.toBeNull();
+			expect(light().textContent).toContain("Pulse fades");
+
+			edButton(panel, "button.save").click();
+			await flush(panel);
+			expect(hass.callService).toHaveBeenLastCalledWith(
+				"skelly_ultra",
+				"edit_file",
+				{ device_id: DEVICE_ID, filename: "hello.mp3", light_scene: 1 },
+				undefined,
+				false,
+				false,
+			);
+		});
+
+		it("has no scene choice on firmware without scenes", async () => {
+			const noScenes: FilesPayload = {
+				...idlePayload,
+				files: idlePayload.files.map((f) => ({ ...f, light_scene: null })),
+			};
+			const { hass } = fakeHass(one, noScenes);
+			const panel = await showPanel(hass);
+			await openEditor(panel);
+			expect(ed(panel).querySelector("button.scene")).toBeNull();
+			expect(ed(panel).querySelector("input.color")).not.toBeNull();
+		});
+
 		it("shows a failed save in the dialog and keeps the changes", async () => {
 			const { hass } = fakeHass(one);
 			hass.callService.mockRejectedValueOnce({
