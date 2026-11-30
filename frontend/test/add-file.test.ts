@@ -633,3 +633,188 @@ describe("add file dialog: text to speech", () => {
 		expect(sendButton(el).disabled).toBe(true);
 	});
 });
+
+describe("add file dialog: several files", () => {
+	afterEach(() => {
+		document.body.innerHTML = "";
+	});
+
+	// A dialog whose files take 15 s each (60 KB at 32 kbps), unless lengths
+	// says otherwise
+	async function showBatchDialog(
+		options: {
+			files?: FileEntry[];
+			freeKb?: number | null;
+			lengths?: Record<string, number | null>;
+		} = {},
+	) {
+		const shown = await showDialog({ files: options.files });
+		const sendBatch = vi.fn();
+		shown.el.sendBatch = sendBatch;
+		shown.el.freeKb = "freeKb" in options ? (options.freeKb ?? null) : 4000;
+		shown.el.readDuration = async (file: File) =>
+			options.lengths && file.name in options.lengths
+				? options.lengths[file.name]
+				: 15;
+		await settle(shown.el);
+		return { ...shown, sendBatch };
+	}
+
+	async function chooseFiles(el: SkAddFileDialog, files: File[]) {
+		const input = root$(el).querySelector(
+			'input[type="file"]',
+		) as HTMLInputElement;
+		expect(input.multiple).toBe(true);
+		Object.defineProperty(input, "files", { value: files, configurable: true });
+		input.dispatchEvent(new Event("change"));
+		await settle(el);
+	}
+
+	const stems = (el: SkAddFileDialog) =>
+		[...root$(el).querySelectorAll<HTMLInputElement>("input.stem")].map(
+			(i) => i.value,
+		);
+	const stemInput = (el: SkAddFileDialog, index: number) =>
+		root$(el).querySelectorAll<HTMLInputElement>("input.stem")[
+			index
+		] as HTMLInputElement;
+	const rowHints = (el: SkAddFileDialog) =>
+		[...root$(el).querySelectorAll("ol.batch .hint .text")].map((t) =>
+			t.textContent?.trim(),
+		);
+
+	it("names each picked file after it and sends them as a batch", async () => {
+		const { el, send, sendBatch, hass } = await showBatchDialog();
+		const files = [
+			audio("Line one.wav"),
+			audio("A very long take name that will not fit.wav"),
+			audio("laugh.mp3"),
+		];
+		await chooseFiles(el, files);
+		expect(stems(el)).toEqual([
+			"Line one",
+			"A very long take name that wi",
+			"laugh",
+		]);
+		// No single name field with a list
+		expect(nameInput(el)).toBeNull();
+		expect(rowHints(el)[2]).toContain("Will replace the existing file");
+		expect(root$(el).textContent).toContain("The files need about 180 KB");
+		expect(sendButton(el).textContent?.trim()).toBe("Send 3 files");
+		expect(sendButton(el).disabled).toBe(false);
+
+		await type(el, stemInput(el, 1), "take two");
+		sendButton(el).click();
+		await settle(el);
+		expect(sendBatch).toHaveBeenCalledWith([
+			{ file: files[0], filename: "Line one.mp3" },
+			{ file: files[1], filename: "take two.mp3" },
+			{ file: files[2], filename: "laugh.mp3" },
+		]);
+		// Uploads to HA are the queue's job
+		expect(hass.fetchWithAuth).not.toHaveBeenCalled();
+		expect(send).not.toHaveBeenCalled();
+		expect(dialog(el).open).toBe(false);
+	});
+
+	it("takes several dropped files", async () => {
+		const { el } = await showBatchDialog();
+		const drop = root$(el).querySelector(".drop") as HTMLElement;
+		const ev = new Event("drop", { cancelable: true }) as DragEvent;
+		Object.defineProperty(ev, "dataTransfer", {
+			value: { files: [audio("one.wav"), audio("two.wav")], types: ["Files"] },
+		});
+		drop.dispatchEvent(ev);
+		await settle(el);
+		expect(stems(el)).toEqual(["one", "two"]);
+		expect(root$(el).textContent).toContain("2 files, sent one after another");
+	});
+
+	it("blocks names that clash or don't fit, until fixed", async () => {
+		const { el } = await showBatchDialog();
+		await chooseFiles(el, [audio("one.wav"), audio("two.wav")]);
+		await type(el, stemInput(el, 1), "one");
+		expect(rowHints(el)).toEqual([
+			"Another file on the list has this name",
+			"Another file on the list has this name",
+		]);
+		expect(sendButton(el).disabled).toBe(true);
+		expect(sendButton(el).title).toBe("Fix the names marked on the list");
+
+		await type(el, stemInput(el, 1), "x".repeat(30));
+		expect(rowHints(el)[1]).toContain("at most 33 characters");
+		expect(sendButton(el).disabled).toBe(true);
+
+		await type(el, stemInput(el, 1), "two");
+		expect(sendButton(el).disabled).toBe(false);
+	});
+
+	it("lets files be taken off the list", async () => {
+		const { el, sendBatch } = await showBatchDialog();
+		await chooseFiles(el, [audio("one.wav"), audio("two.wav"), audio("x.wav")]);
+		(
+			root$(el).querySelectorAll("button.remove")[2] as HTMLButtonElement
+		).click();
+		await settle(el);
+		expect(stems(el)).toEqual(["one", "two"]);
+		sendButton(el).click();
+		await settle(el);
+		expect(sendBatch.mock.calls[0][0]).toHaveLength(2);
+	});
+
+	it("checks the 30-file limit for the whole batch", async () => {
+		const files = Array.from({ length: 28 }, (_, i) => ({
+			...payload.files[0],
+			name: `f${i}.mp3`,
+			file_index: i + 1,
+		}));
+		const { el } = await showBatchDialog({ files });
+		await chooseFiles(el, [audio("a.wav"), audio("b.wav"), audio("f0.wav")]);
+		// f0 replaces a file, so 30 is fine
+		expect(sendButton(el).disabled).toBe(false);
+		await type(el, stemInput(el, 2), "c");
+		expect(root$(el).textContent).toContain(
+			"The Skelly would have 31 files; it takes at most 30.",
+		);
+		expect(sendButton(el).disabled).toBe(true);
+	});
+
+	it("checks the free space for the whole batch", async () => {
+		const { el } = await showBatchDialog({
+			freeKb: 100,
+			lengths: { "b.wav": null },
+		});
+		await chooseFiles(el, [audio("a.wav"), audio("b.wav"), audio("c.wav")]);
+		expect(root$(el).textContent).toContain(
+			"Not enough space on the Skelly: the files need about 120 KB, and 100 KB is free.",
+		);
+		expect(root$(el).textContent).toContain("One file's size couldn't be told");
+		expect(sendButton(el).disabled).toBe(true);
+	});
+
+	it("waits for the files' lengths before Send", async () => {
+		const { el } = await showBatchDialog();
+		let finish: (seconds: number) => void = () => {};
+		el.readDuration = (file: File) =>
+			file.name === "slow.wav"
+				? new Promise((resolve) => {
+						finish = resolve;
+					})
+				: Promise.resolve(5);
+		await chooseFiles(el, [audio("fast.wav"), audio("slow.wav")]);
+		expect(sendButton(el).disabled).toBe(true);
+		expect(sendButton(el).title).toBe("Reading the files…");
+		finish(5);
+		await settle(el);
+		expect(sendButton(el).disabled).toBe(false);
+	});
+
+	it("goes back to one file when one is picked", async () => {
+		const { el } = await showBatchDialog();
+		await chooseFiles(el, [audio("one.wav"), audio("two.wav")]);
+		await chooseFiles(el, [audio("solo.wav")]);
+		expect(root$(el).querySelector("ol.batch")).toBeNull();
+		expect(nameInput(el).value).toBe("solo");
+		expect(sendButton(el).textContent?.trim()).toBe("Send");
+	});
+});

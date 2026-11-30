@@ -56,3 +56,10 @@ export const refreshFiles = (hass: HomeAssistant, target: SkellyTarget) =>
 		...target,
 		refresh: true,
 	});
+
+// The file list as the integration has it, without reading the device
+export const listFiles = (hass: HomeAssistant, target: SkellyTarget) =>
+	hass.callWS<FilesPayload>({
+		type: "skelly_ultra/files/list",
+		...target,
+	});

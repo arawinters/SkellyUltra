@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import "../src/main";
 import { PLAY_CONFIRM_MS } from "../src/api/playback";
 import type { FilesPayload, SkellyDevice } from "../src/api/types";
+import { resetQueues } from "../src/api/upload-queue";
 import type { SkAddFileDialog } from "../src/components/sk-add-file-dialog";
 import { PANEL_ELEMENT } from "../src/constants";
 import {
@@ -2352,6 +2353,175 @@ describe("panel", () => {
 			const panel = await showPanel(hass);
 			expect(text(panel)).toContain("Reading the Skelly's files…");
 			expect(text(panel)).not.toContain("There are no files");
+		});
+
+		describe("several files", () => {
+			afterEach(() => {
+				resetQueues();
+			});
+
+			const queueView = (panel: Panel) =>
+				view(panel).querySelector("sk-upload-queue")?.shadowRoot ?? null;
+
+			// The fake's send_file: file indices from 3 up, or a failure for
+			// names in `failing`
+			function sendFiles(
+				hass: ReturnType<typeof fakeHass>["hass"],
+				failing: string[] = [],
+			) {
+				let next = 3;
+				const sent: string[] = [];
+				let release: (() => void) | undefined;
+				const gate = { hold: false };
+				hass.callService.mockImplementation(
+					async (
+						_domain: string,
+						service: string,
+						data: Record<string, unknown>,
+					) => {
+						if (service !== "send_file") {
+							return { context: {} };
+						}
+						const name = data.target_filename as string;
+						sent.push(name);
+						if (gate.hold) {
+							await new Promise<void>((resolve) => {
+								release = resolve;
+							});
+						}
+						if (failing.includes(name)) {
+							throw {
+								code: "home_assistant_error",
+								message: "Transfer failed",
+							};
+						}
+						return {
+							context: {},
+							response: { filename: name, file_index: next++ },
+						};
+					},
+				);
+				return { sent, gate, release: () => release?.() };
+			}
+
+			function withUploads(hass: ReturnType<typeof fakeHass>["hass"]) {
+				const uploads = vi.fn(
+					async (_path: string, init: RequestInit) =>
+						new Response(
+							JSON.stringify({
+								media_content_id: `media-source://media_source/local/skelly_ultra/${
+									((init.body as FormData).get("file") as File).name
+								}`,
+							}),
+							{ status: 200 },
+						),
+				);
+				Object.assign(hass, { fetchWithAuth: uploads });
+				return uploads;
+			}
+
+			const startBatch = (panel: Panel, names: string[]) =>
+				(addDialog(panel) as unknown as SkAddFileDialog).sendBatch?.(
+					names.map((name) => ({
+						file: new File(["x"], `${name}.wav`, { type: "audio/wav" }),
+						filename: `${name}.mp3`,
+					})),
+				);
+
+			it("sends them in turn, shows each one's status and appends them to the play order", async () => {
+				const { hass } = fakeHass(one);
+				const uploads = withUploads(hass);
+				const device = sendFiles(hass);
+				device.gate.hold = true;
+				const panel = await showPanel(hass);
+
+				startBatch(panel, ["one", "two"]);
+				await settle(panel);
+				expect(queueView(panel)?.textContent).toContain("Sending file 1 of 2");
+				expect(queueView(panel)?.textContent).toContain("Sending…");
+				expect(queueView(panel)?.textContent).toContain("Waiting");
+				expect(addButton(panel).disabled).toBe(true);
+
+				device.gate.hold = false;
+				device.release();
+				await vi.waitFor(async () => {
+					await settle(panel);
+					expect(queueView(panel)?.textContent).toContain("Sent 2 of 2 files");
+				});
+				expect(uploads).toHaveBeenCalledTimes(2);
+				expect(device.sent).toEqual(["one.mp3", "two.mp3"]);
+				// The old order ([1]) first, then the new files
+				expect(hass.callService).toHaveBeenCalledWith(
+					"skelly_ultra",
+					"set_file_order",
+					{ device_id: DEVICE_ID, file_indices: [1, 3, 4] },
+					undefined,
+					false,
+					true,
+				);
+				expect(addButton(panel).disabled).toBe(false);
+
+				(
+					(queueView(panel) as ShadowRoot).querySelector(
+						"button.dismiss",
+					) as HTMLButtonElement
+				).click();
+				await settle(panel);
+				expect(queueView(panel)).toBeNull();
+			});
+
+			it("goes on after a failure and retries the failed file", async () => {
+				const { hass } = fakeHass(one);
+				withUploads(hass);
+				const failing = ["two.mp3"];
+				const device = sendFiles(hass, failing);
+				const panel = await showPanel(hass);
+
+				startBatch(panel, ["one", "two", "three"]);
+				await vi.waitFor(async () => {
+					await settle(panel);
+					expect(queueView(panel)?.textContent).toContain(
+						"Sent 2 of 3 files, 1 failed",
+					);
+				});
+				expect(queueView(panel)?.textContent).toContain("Transfer failed");
+				expect(device.sent).toEqual(["one.mp3", "two.mp3", "three.mp3"]);
+
+				failing.length = 0;
+				(
+					(queueView(panel) as ShadowRoot).querySelector(
+						"li.failed button.retry",
+					) as HTMLButtonElement
+				).click();
+				await vi.waitFor(async () => {
+					await settle(panel);
+					expect(queueView(panel)?.textContent).toContain("Sent 3 of 3 files");
+				});
+				expect(device.sent.at(-1)).toBe("two.mp3");
+			});
+
+			it("keeps sending while the panel is away", async () => {
+				const { hass } = fakeHass(one);
+				withUploads(hass);
+				const device = sendFiles(hass);
+				device.gate.hold = true;
+				const panel = await showPanel(hass);
+				startBatch(panel, ["one", "two"]);
+				await settle(panel);
+				panel.remove();
+
+				device.gate.hold = false;
+				device.release();
+				await vi.waitFor(() =>
+					expect(device.sent).toEqual(["one.mp3", "two.mp3"]),
+				);
+
+				const again = await showPanel(hass);
+				await vi.waitFor(async () => {
+					await settle(again);
+					expect(queueView(again)?.textContent).toContain("Sent 2 of 2 files");
+				});
+			});
 		});
 
 		it("can't add while the Skelly is disconnected", async () => {

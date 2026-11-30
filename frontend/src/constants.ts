@@ -8,6 +8,7 @@ export const CARD_EDITOR_ELEMENT = "skelly-ultra-card-editor";
 // Elements used inside the panel and the card
 export const FILE_TABLE_ELEMENT = "sk-file-table";
 export const TRANSFER_BAR_ELEMENT = "sk-transfer-bar";
+export const UPLOAD_QUEUE_ELEMENT = "sk-upload-queue";
 export const CONFIRM_ELEMENT = "sk-confirm";
 export const EDIT_DIALOG_ELEMENT = "sk-edit-dialog";
 export const ADD_FILE_DIALOG_ELEMENT = "sk-add-file-dialog";

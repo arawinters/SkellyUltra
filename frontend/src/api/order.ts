@@ -46,3 +46,23 @@ export function existingOnly(
 	const present = new Set(payload.files.map((f) => f.file_index));
 	return order.filter((i) => present.has(i));
 }
+
+// The play order after a batch of new files: the files enabled before the
+// batch (`before`) keep their order, as far as they're still on the Skelly
+// (`present`), and the batch's new files follow, in the order they were
+// sent. A file is listed once.
+export function orderAfterBatch(
+	before: readonly number[],
+	added: readonly number[],
+	present: ReadonlySet<number>,
+): number[] {
+	const order: number[] = [];
+	const seen = new Set<number>();
+	for (const fileIndex of [...before.filter((i) => present.has(i)), ...added]) {
+		if (!seen.has(fileIndex)) {
+			seen.add(fileIndex);
+			order.push(fileIndex);
+		}
+	}
+	return order;
+}
