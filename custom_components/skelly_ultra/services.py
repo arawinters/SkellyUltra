@@ -37,6 +37,7 @@ from .perform import SERVICE_PERFORM, async_perform
 from .skelly_ultra_pkg.client import ConnectionLostError
 from .uploads import (
     FILE_TRANSFERS_KEY,
+    async_resend_jaw_data,
     async_resolve_audio_source,
     async_upload_audio,
     async_upload_tts,
@@ -165,6 +166,20 @@ SERVICE_DELETE_FILE = vol.Schema(
             vol.Optional("filename"): cv.string,
         },
         # Ensure at least one file identification method is provided
+        cv.has_at_least_one_key("filename", "file_index"),
+    )
+)
+
+SERVICE_SEND_JAW_DATA = vol.Schema(
+    vol.All(
+        {
+            vol.Optional("device_id"): cv.string,
+            vol.Optional("entity_id"): cv.entity_id,
+            vol.Required("file_path"): cv.string,
+            vol.Optional("filename"): cv.string,
+            vol.Optional("file_index"): vol.All(vol.Coerce(int), vol.Range(min=0)),
+            vol.Optional("cluster"): vol.All(vol.Coerce(int), vol.Range(min=0)),
+        },
         cv.has_at_least_one_key("filename", "file_index"),
     )
 )
@@ -512,6 +527,35 @@ async def async_delete_file_service(hass: HomeAssistant, call: ServiceCall) -> N
         raise HomeAssistantError(f"Failed to delete file: {exc}") from exc
 
 
+async def async_send_jaw_data_service(
+    hass: HomeAssistant, call: ServiceCall
+) -> ServiceResponse:
+    """Send jaw movement data (CD) for a file already on the device.
+
+    The bitmap is built from `file_path` (any source send_file takes),
+    normally the clip that was uploaded. The file is given by filename, or
+    by file_index and cluster. Only on firmware that takes jaw data.
+
+    The service accepts either `device_id` or `entity_id`. If neither is
+    provided and there is exactly one configured entry for this
+    integration, that entry will be used.
+    """
+    adapter, entry_id = get_adapter_from_service_call(hass, call, raise_on_error=True)
+
+    try:
+        result = await async_resend_jaw_data(hass, adapter, entry_id, dict(call.data))
+    except HomeAssistantError:
+        raise
+    except ConnectionLostError:
+        raise HomeAssistantError(
+            "Lost connection to device while sending jaw data"
+        ) from None
+    except Exception as exc:
+        _LOGGER.exception("Failed to send jaw data")
+        raise HomeAssistantError(f"Failed to send jaw data: {exc}") from exc
+    return result if call.return_response else None
+
+
 async def async_perform_service(
     hass: HomeAssistant, call: ServiceCall
 ) -> ServiceResponse:
@@ -616,6 +660,12 @@ _SERVICES: tuple[tuple[str, Any, vol.Schema, SupportsResponse], ...] = (
         async_delete_file_service,
         SERVICE_DELETE_FILE,
         SupportsResponse.NONE,
+    ),
+    (
+        "send_jaw_data",
+        async_send_jaw_data_service,
+        SERVICE_SEND_JAW_DATA,
+        SupportsResponse.OPTIONAL,
     ),
     (
         "perform",

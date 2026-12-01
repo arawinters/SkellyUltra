@@ -52,7 +52,7 @@ There is a companion project that provides a fully web browser-based controller 
     - File metadata available as entity attributes
     - Select files by name
 - ⚙️ **Services**: Play/stop individual files stored on the device, enable classic Bluetooth
-- 📁 **File management**: Upload files from a path, URL or the media browser (`send_file`) or from any text-to-speech engine (`send_file_from_tts`); change a file's movement, eyes and lights (`edit_file`); choose which files play and in what order (`set_file_order`); delete files; plus a websocket API for a file manager UI
+- 📁 **File management**: Upload files from a path, URL or the media browser (`send_file`) or from any text-to-speech engine (`send_file_from_tts`); change a file's movement, eyes and lights (`edit_file`); choose which files play and in what order (`set_file_order`); delete files; uploads send jaw movement data so the mouth follows the speech on firmware that takes it, and `send_jaw_data` sends it for files already on the device; plus a websocket API for a file manager UI
 - 🎭 **Perform action**: The device says a literal or AI-written line (optionally reacting to a camera snapshot) with eyes, lights and movement to match a mood, plus a ready-made blueprint
 - 💬 **Converse action**: Two or more devices hold an AI-written conversation, each in its own voice, with each line's mood shown by the device speaking it, plus a ready-made blueprint
 - 🎨 **Select entities**: Eye icon selection (18 options, Skelly only)

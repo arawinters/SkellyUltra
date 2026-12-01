@@ -833,6 +833,9 @@ class SkellyClient:
     async def delete_file(self, file_index: int, cluster: int) -> None:
         await self.send_command(commands.delete_file(file_index, cluster))
 
+    async def set_jaw_data(self, cluster: int, bitmap: bytes) -> None:
+        await self.send_command(commands.set_jaw_data(cluster, bitmap))
+
     async def delete_file_with_confirmation(
         self,
         file_index: int,

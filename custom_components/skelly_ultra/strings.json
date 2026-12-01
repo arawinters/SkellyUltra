@@ -216,6 +216,36 @@
         }
       }
     },
+    "send_jaw_data": {
+      "name": "Send jaw data",
+      "description": "Send jaw movement data for a file already on the device, so its mouth moves with the speech. The data is built from an audio source, normally the clip that was uploaded. Uploads send it on their own, so this is for files uploaded without it or to send it again. Only on firmware that takes jaw data. The file can be specified either by file_index and cluster (both required), or by filename.",
+      "fields": {
+        "device_id": {
+          "name": "Device ID",
+          "description": "The device registry ID of the device to target."
+        },
+        "entity_id": {
+          "name": "Entity ID",
+          "description": "An entity ID associated with the device. If provided, the device_id will be derived from this entity."
+        },
+        "file_path": {
+          "name": "File path",
+          "description": "The audio to build the jaw data from, normally the clip that was uploaded. Takes the same sources as send_file. It is converted as for an upload, so the data matches what the device plays."
+        },
+        "filename": {
+          "name": "Filename",
+          "description": "The name of the file on the device (e.g., 'announcement.mp3'). Mutually exclusive with file_index and cluster."
+        },
+        "file_index": {
+          "name": "File index",
+          "description": "The file's index on the device. Must be used together with cluster. Mutually exclusive with filename."
+        },
+        "cluster": {
+          "name": "Cluster",
+          "description": "The file's cluster. Must be used together with file_index. Mutually exclusive with filename."
+        }
+      }
+    },
     "edit_file": {
       "name": "Edit file",
       "description": "Change the movement, eye icon and lights a file on the device uses while it plays. Settings you leave out keep their current values.",

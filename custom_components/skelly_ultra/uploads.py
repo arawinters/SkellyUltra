@@ -35,13 +35,15 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.util import raise_if_invalid_path, slugify
 
-from .const import DOMAIN
+from .const import CAPABILITY_JAW_DATA, DOMAIN
 from .data import get_skelly_data, skelly_data
 from .file_order import MAX_ENABLED_FILES, async_write_file_order
 from .file_settings import (
     async_load_file_list_for_change,
     async_restore_file_settings,
+    check_file_selector,
     file_lighting_state,
+    find_file,
 )
 from .helpers import get_device_profile
 from .skelly_ultra_pkg.audio_processor import AudioProcessor
@@ -51,6 +53,7 @@ from .skelly_ultra_pkg.file_transfer import (
     FileTransferError,
     FileTransferManager,
 )
+from .skelly_ultra_pkg.jaw import MAX_JAW_DATA_BYTES, jaw_bitmap_from_file
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -60,6 +63,11 @@ FILE_TRANSFERS_KEY = f"{DOMAIN}_file_transfers"
 
 # Filename stem used when a TTS message has nothing to build a name from
 DEFAULT_TTS_FILENAME_STEM = "tts"
+
+# Bytes of a CD frame around the bitmap: AA CD, cluster u32, count u8, CRC
+_JAW_FRAME_OVERHEAD = 8
+# A write may be at most MTU - 3 bytes (the ATT header)
+_ATT_HEADER = 3
 
 
 def normalize_target_filename(target_filename: str) -> str:
@@ -395,25 +403,18 @@ async def async_upload_audio(
         config_entry = hass.config_entries.async_get_entry(entry_id)
         profile = get_device_profile(config_entry) if config_entry else None
 
-        # Check if bitrate override is enabled
-        bitrate = None
-        if coordinator.data:
-            override_enabled = coordinator.data.get("override_bitrate", False)
-            if override_enabled:
-                bitrate = coordinator.data.get("bitrate_override")
-                _LOGGER.debug("Using bitrate override: %s", bitrate)
-
-        # Process audio to the device format (44.1 kHz mono MP3)
-        # Run audio processing in executor to avoid blocking event loop
-        _LOGGER.debug("Processing audio file: %s", local_file)
-        processed_file = await hass.async_add_executor_job(
-            AudioProcessor.process_file, local_file, None, bitrate
+        processed_file = await async_convert_audio(
+            hass, coordinator, local_file, temp_files
         )
-        if Path(processed_file) != Path(local_file):
-            temp_files.append(Path(processed_file))
 
         # Read file data using executor to avoid blocking
-        file_data = await hass.async_add_executor_job(Path(processed_file).read_bytes)
+        file_data = await hass.async_add_executor_job(processed_file.read_bytes)
+
+        # Jaw data is built from the converted MP3, since that is what the
+        # device plays (PROTOCOL.md section 13)
+        jaw_bitmap = await _async_jaw_bitmap_for_upload(
+            hass, coordinator, processed_file, target_filename
+        )
 
         # Acquire lock to prevent concurrent coordinator updates during file transfer
         _LOGGER.debug("Acquiring lock for file transfer")
@@ -545,7 +546,186 @@ async def async_upload_audio(
         _LOGGER.debug("Refreshing file list after successful upload")
         await coordinator.async_refresh_file_list()
 
+    if jaw_bitmap is not None:
+        await _async_send_upload_jaw_data(
+            adapter,
+            coordinator,
+            target_filename,
+            existing_file.cluster if existing_file else None,
+            jaw_bitmap,
+        )
+
     return target_filename
+
+
+async def async_convert_audio(
+    hass: HomeAssistant, coordinator: Any, local_file: Path, temp_files: list[Path]
+) -> Path:
+    """Convert a local audio file to the device's MP3 format; return its path.
+
+    Honors the bitrate override. A temp file created for the result is
+    appended to `temp_files`.
+    """
+    bitrate = None
+    if coordinator.data and coordinator.data.get("override_bitrate", False):
+        bitrate = coordinator.data.get("bitrate_override")
+        _LOGGER.debug("Using bitrate override: %s", bitrate)
+
+    # Process audio to the device format (44.1 kHz mono MP3) in the executor
+    _LOGGER.debug("Processing audio file: %s", local_file)
+    processed_file = Path(
+        await hass.async_add_executor_job(
+            AudioProcessor.process_file, local_file, None, bitrate
+        )
+    )
+    if processed_file != Path(local_file):
+        temp_files.append(processed_file)
+    return processed_file
+
+
+def jaw_data_supported(coordinator: Any) -> bool:
+    """Return whether the device's firmware takes jaw data (CD)."""
+    return coordinator.has_capability(CAPABILITY_JAW_DATA)
+
+
+async def async_build_jaw_bitmap(hass: HomeAssistant, mp3_file: Path) -> bytes:
+    """Build the jaw bitmap for a converted MP3 (PROTOCOL.md section 13)."""
+    return await hass.async_add_executor_job(jaw_bitmap_from_file, mp3_file)
+
+
+async def async_send_jaw_data(adapter: Any, cluster: int, bitmap: bytes) -> int:
+    """Send a file's jaw data (CD); return the number of bitmap bytes sent.
+
+    The device sends no reply. A CD frame must fit in one write, so with a
+    small MTU the end of a long bitmap is dropped (the jaw then follows the
+    audio there). The caller must hold coordinator.action_lock.
+    """
+    max_bytes = MAX_JAW_DATA_BYTES
+    mtu = await adapter.client.get_mtu_size()
+    if mtu and mtu > 0:
+        max_bytes = max(0, min(max_bytes, mtu - _ATT_HEADER - _JAW_FRAME_OVERHEAD))
+    if len(bitmap) > max_bytes:
+        _LOGGER.warning(
+            "Jaw data is %d bytes, but MTU %s fits only %d in one write; "
+            "the last %.1f s of the file get none",
+            len(bitmap),
+            mtu,
+            max_bytes,
+            (len(bitmap) - max_bytes) * 8 * 0.06,
+        )
+        bitmap = bitmap[:max_bytes]
+    await adapter.client.set_jaw_data(cluster, bitmap)
+    return len(bitmap)
+
+
+async def _async_jaw_bitmap_for_upload(
+    hass: HomeAssistant, coordinator: Any, mp3_file: Path, filename: str
+) -> bytes | None:
+    """Return the jaw bitmap to send after uploading a file, or None.
+
+    None when the firmware doesn't take jaw data, the clip is too short to
+    have any (under 480 ms), or the audio couldn't be decoded; the upload
+    goes ahead without it.
+    """
+    if not jaw_data_supported(coordinator):
+        return None
+    try:
+        bitmap = await async_build_jaw_bitmap(hass, mp3_file)
+    except Exception:
+        _LOGGER.exception(
+            "Couldn't build jaw data for %s; uploading it without", filename
+        )
+        return None
+    if not bitmap:
+        _LOGGER.debug("%s is too short for jaw data", filename)
+        return None
+    return bitmap
+
+
+async def _async_send_upload_jaw_data(
+    adapter: Any,
+    coordinator: Any,
+    filename: str,
+    known_cluster: int | None,
+    bitmap: bytes,
+) -> None:
+    """Send jaw data for a file just uploaded, like the phone app does.
+
+    The file's cluster comes from the refreshed file list, or for an
+    overwrite from the list before the upload. Errors are logged, not
+    raised, since the upload itself succeeded.
+    """
+    new_file = next((f for f in coordinator.file_list if f.name == filename), None)
+    cluster = new_file.cluster if new_file is not None else known_cluster
+    if cluster is None:
+        _LOGGER.warning(
+            "Uploaded file %s isn't in the device's file list, so no jaw data "
+            "was sent; send it later with skelly_ultra.send_jaw_data",
+            filename,
+        )
+        return
+    try:
+        async with coordinator.action_lock:
+            sent = await async_send_jaw_data(adapter, cluster, bitmap)
+    except Exception:
+        _LOGGER.exception("Failed to send jaw data for %s", filename)
+        return
+    _LOGGER.info(
+        "Sent jaw data for %s (cluster %d, %d bytes)", filename, cluster, sent
+    )
+
+
+async def async_resend_jaw_data(
+    hass: HomeAssistant, adapter: Any, entry_id: str, data: dict[str, Any]
+) -> dict[str, Any]:
+    """Build jaw data from an audio source and send it for a file on the device.
+
+    `data` has `file_path` (any source send_file takes) and the file, by
+    `filename` or by `file_index` and `cluster`. The audio is converted as
+    an upload would convert it, so the bitmap matches what the device plays
+    if the source is the clip that was uploaded. Returns the file's name,
+    cluster and the number of bitmap bytes sent.
+    """
+    coordinator = skelly_data(hass, entry_id).coordinator
+    filename = data.get("filename")
+    file_index = data.get("file_index")
+    cluster = data.get("cluster")
+    check_file_selector(filename, file_index, cluster)
+
+    if not jaw_data_supported(coordinator):
+        firmware = coordinator.firmware_version
+        raise ServiceValidationError(
+            "This device's firmware doesn't take jaw data"
+            + (f" (firmware v{firmware})" if firmware is not None else "")
+        )
+
+    temp_files: list[Path] = []
+    try:
+        local_file = await async_resolve_audio_source(
+            hass, data["file_path"], temp_files
+        )
+        processed_file = await async_convert_audio(
+            hass, coordinator, local_file, temp_files
+        )
+        bitmap = await async_build_jaw_bitmap(hass, processed_file)
+    finally:
+        remove_temp_files(temp_files)
+    if not bitmap:
+        raise HomeAssistantError(
+            "The audio is too short for jaw data (it needs at least 480 ms)"
+        )
+
+    async with coordinator.action_lock:
+        file_list = await async_load_file_list_for_change(adapter, coordinator)
+        file_info = find_file(file_list, filename, file_index, cluster)
+        sent = await async_send_jaw_data(adapter, file_info.cluster, bitmap)
+    _LOGGER.info(
+        "Sent jaw data for %s (cluster %d, %d bytes)",
+        file_info.name,
+        file_info.cluster,
+        sent,
+    )
+    return {"filename": file_info.name, "cluster": file_info.cluster, "bytes": sent}
 
 
 async def _async_put_new_file_first(

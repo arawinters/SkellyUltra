@@ -425,6 +425,7 @@ The upload as the app does it (`RecordActivity`, its only upload path):
 - It writes the play order after an upload ([§11](#11-play-order)).
 - It overwrites existing files, restoring their settings after the upload ([§16](#16-device-quirks)).
 - It checks the free space with D2 like the app, before overwrites too, but doesn't enforce the 30-file limit.
+- On firmware with jaw data it sends CD after the play order is put right and the file list read again, for overwrites too ([§13](#13-jaw-movement-data-cd)).
 
 ## 11. Play order
 
@@ -466,6 +467,10 @@ The app sends CD once after an upload, on scene firmware, for the new file's clu
 5. Pack the bits **LSB first**, 8 windows per byte: window 0 is bit 0 of byte 0.
 
 `byteCount` is the number of bitmap bytes. The app ends up sending `floor(n / 8)` bytes: when `n` isn't a multiple of 8, it drops the last partial byte. A 30 s file is 500 windows, so 62 bytes. Since `byteCount` is one byte, CD holds at most 255 bytes = 2040 windows, about **2 min 2 s**; the app never gets near that, as its recordings stop at 30 s.
+
+A CD frame is written without response like any other command, so it must fit in one write: `byteCount` + 8 ≤ MTU − 3. With an MTU of 247 that is 236 bytes (about 1 min 53 s).
+
+**This integration** builds the bitmap the same way from the converted MP3 it uploads, decoded with ffmpeg, and sends CD after every upload on firmware with jaw data (Ultra Skelly v68+, 12 ft Skelly v14+, Lethal Lily v24+, Ultra Santa), never on v66. It skips CD when the clip is under 480 ms (no whole byte), and cuts the bitmap to what one write holds. The `send_jaw_data` action builds it from a given audio source and sends it for a file already on the device.
 
 CD addresses the file by cluster only, separately from the upload, so it may also work for a file uploaded earlier. *Unverified*: whether the device takes a second CD for a file that already has jaw data, and whether CD does anything in live mode (cluster 0).
 

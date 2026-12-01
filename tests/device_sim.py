@@ -61,6 +61,7 @@ class DeviceFile:
     lights: list[Light] = field(default_factory=_lights)
     data: bytes = b""
     scene: LightScene = LightScene.CUSTOM
+    jaw: bytes | None = None  # jaw movement bitmap from CD, if any
 
 
 @dataclass
@@ -125,6 +126,8 @@ class FakeSkellyDevice:
         self.loss_report_copies = 1
         # Lose these upload chunks (index -> how many times) without a report
         self.lose_chunks_silently: dict[int, int] = {}
+        # CD (jaw data) received: (cluster, bitmap), for any cluster
+        self.jaw_writes: list[tuple[int, bytes]] = []
         self.fail_connect = False
         self.connect_count = 0
         self.reachable = True  # False: out of range, HA cannot see it
@@ -507,6 +510,18 @@ class FakeSkellyDevice:
             self.order = order
         self._upload = None
         self._notify(b"\xbb\xc3\x00")
+
+    def _cmd_AACD(self, p):  # jaw data: cluster u32, byte count, bitmap
+        cluster = int.from_bytes(p[0:4], "big")
+        count = p[4]
+        # build_cmd pads short payloads with zeros, so there may be more
+        assert len(p) >= 5 + count, f"CD declares {count} bytes, has {len(p) - 5}"
+        bitmap = bytes(p[5 : 5 + count])
+        self.jaw_writes.append((cluster, bitmap))
+        f = next((f for f in self.files if f.cluster == cluster), None)
+        if f is not None:
+            f.jaw = bitmap
+        # No reply (there is no known BBCD)
 
     def _cmd_AAC4(self, p):
         self._upload = None
