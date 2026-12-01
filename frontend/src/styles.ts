@@ -22,3 +22,12 @@ export const sharedStyles = css`
 		white-space: nowrap;
 	}
 `;
+
+// The width of HA's "large" dialogs (ha-dialog width="large"), through the
+// same theme variables: 1024px, at most 95% of the window. HA's dialogs go
+// full screen on phones: at most 450px wide or 500px tall (see the dialogs'
+// @media rules, which can't take a variable).
+export const largeDialogWidth = css`min(
+	var(--ha-dialog-width-lg, 1024px),
+	var(--ha-dialog-width-full, 95vw)
+)`;

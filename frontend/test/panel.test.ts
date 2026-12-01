@@ -1288,6 +1288,20 @@ describe("panel", () => {
 			});
 		});
 
+		it("puts what moves on the left, the lights and mouth on the right", async () => {
+			const { hass } = fakeHass(one);
+			const panel = await showPanel(hass);
+			await openEditor(panel);
+			const [left, right] = [
+				...ed(panel).querySelectorAll(".columns > .column"),
+			];
+			expect(left.querySelector("#movement")).not.toBeNull();
+			expect(left.querySelector("#eye")).not.toBeNull();
+			expect(left.querySelector("#scene")).not.toBeNull();
+			expect(right.querySelector('fieldset[data-channel="0"]')).not.toBeNull();
+			expect(right.querySelector("#jaw")).not.toBeNull();
+		});
+
 		it("labels which way the effect speed goes", async () => {
 			const { hass } = fakeHass(one);
 			const panel = await showPanel(hass);
