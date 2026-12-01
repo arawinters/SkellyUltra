@@ -3487,7 +3487,8 @@ var j = class extends S {
 	_renderJaw(e, t, n) {
 		let r = this._jaw ?? t.jaw ?? $n(e), i = !this._jawUsable || n !== void 0 || this._saving || this._applying, a = t.jaw !== null && er(r, t.jaw);
 		return b`
-			<h3 id="jaw">${E.jawTitle}</h3>
+			<fieldset class="jaw">
+			<legend id="jaw">${E.jawTitle}</legend>
 			${t.saved_copy ? x : b`<div class="notice warning" role="status">${E.jawNoCopy}</div>`}
 			${ir(e, r, i, (e) => {
 			this._jaw = e, this._jawError = void 0;
@@ -3506,6 +3507,7 @@ var j = class extends S {
 			${this._jawError ? b`<div class="notice error" role="alert">
 							${E.jawFailed(this._jawError)}
 						</div>` : x}
+			</fieldset>
 		`;
 	}
 	async _applyJaw() {

@@ -603,7 +603,8 @@ export class SkEditDialog extends LitElement {
 		// Nothing new to send: the settings are what HA last sent
 		const unchanged = file.jaw !== null && sameJaw(jaw, file.jaw);
 		return html`
-			<h3 id="jaw">${strings.jawTitle}</h3>
+			<fieldset class="jaw">
+			<legend id="jaw">${strings.jawTitle}</legend>
 			${
 				file.saved_copy
 					? nothing
@@ -631,6 +632,7 @@ export class SkEditDialog extends LitElement {
 						</div>`
 					: nothing
 			}
+			</fieldset>
 		`;
 	}
 
