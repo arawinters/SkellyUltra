@@ -35,6 +35,17 @@ CAPABILITY_SET_ALL_LIGHTS = "set_all_lights"
 # CD: per-file jaw movement data, sent after an upload
 CAPABILITY_JAW_DATA = "jaw_data"
 
+# Folder in the "local" media directory (My media) that a UI uploads files to
+# before sending them to a Skelly. Uploaded files stay there, so they can be
+# sent again from the media library, and jaw data rebuilt from them.
+LOCAL_MEDIA_DIR = "local"
+UPLOAD_FOLDER = DOMAIN
+
+# Coordinator data keys of the jaw settings (set in HA, not on the device):
+# the jaw style and sensitivity uploads and send_jaw_data use
+JAW_STYLE_KEY = "jaw_style"
+JAW_SENSITIVITY_KEY = "jaw_sensitivity"
+
 
 class MovementDef(TypedDict):
     part: str

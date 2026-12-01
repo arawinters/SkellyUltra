@@ -35,7 +35,14 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.util import raise_if_invalid_path, slugify
 
-from .const import CAPABILITY_JAW_DATA, DOMAIN
+from .const import (
+    CAPABILITY_JAW_DATA,
+    DOMAIN,
+    JAW_SENSITIVITY_KEY,
+    JAW_STYLE_KEY,
+    LOCAL_MEDIA_DIR,
+    UPLOAD_FOLDER,
+)
 from .data import get_skelly_data, skelly_data
 from .file_order import MAX_ENABLED_FILES, async_write_file_order
 from .file_settings import (
@@ -54,7 +61,10 @@ from .skelly_ultra_pkg.file_transfer import (
     FileTransferManager,
 )
 from .skelly_ultra_pkg.jaw import (
+    DEFAULT_JAW_SENSITIVITY,
     DEFAULT_JAW_STYLE,
+    JAW_SENSITIVITY_LEVELS,
+    JAW_STYLES,
     MAX_JAW_DATA_BYTES,
     jaw_bitmap_from_file,
 )
@@ -592,12 +602,28 @@ def jaw_data_supported(coordinator: Any) -> bool:
     return coordinator.has_capability(CAPABILITY_JAW_DATA)
 
 
+def jaw_settings(coordinator: Any) -> tuple[str, int]:
+    """Return the jaw style and sensitivity set in HA, or the defaults."""
+    data = coordinator.data or {}
+    style = data.get(JAW_STYLE_KEY)
+    sensitivity = data.get(JAW_SENSITIVITY_KEY)
+    return (
+        style if style in JAW_STYLES else DEFAULT_JAW_STYLE,
+        sensitivity
+        if sensitivity in JAW_SENSITIVITY_LEVELS
+        else DEFAULT_JAW_SENSITIVITY,
+    )
+
+
 async def async_build_jaw_bitmap(
-    hass: HomeAssistant, mp3_file: Path, style: str = DEFAULT_JAW_STYLE
+    hass: HomeAssistant,
+    mp3_file: Path,
+    style: str = DEFAULT_JAW_STYLE,
+    sensitivity: int = DEFAULT_JAW_SENSITIVITY,
 ) -> bytes:
     """Build the jaw bitmap for a converted MP3 (see skelly_ultra_pkg.jaw)."""
     return await hass.async_add_executor_job(
-        jaw_bitmap_from_file, mp3_file, MAX_JAW_DATA_BYTES, style
+        jaw_bitmap_from_file, mp3_file, MAX_JAW_DATA_BYTES, style, sensitivity
     )
 
 
@@ -638,7 +664,9 @@ async def _async_jaw_bitmap_for_upload(
     if not jaw_data_supported(coordinator):
         return None
     try:
-        bitmap = await async_build_jaw_bitmap(hass, mp3_file)
+        bitmap = await async_build_jaw_bitmap(
+            hass, mp3_file, *jaw_settings(coordinator)
+        )
     except Exception:
         _LOGGER.exception(
             "Couldn't build jaw data for %s; uploading it without", filename
@@ -690,7 +718,8 @@ async def async_resend_jaw_data(
 
     `data` has `file_path` (any source send_file takes), the file, by
     `filename` or by `file_index` and `cluster`, and optionally
-    `jaw_style` (one of jaw.JAW_STYLES, default DEFAULT_JAW_STYLE). The audio is converted as
+    `jaw_style` and `jaw_sensitivity` (the jaw settings set in HA if left
+    out, see jaw_settings). The audio is converted as
     an upload would convert it, so the bitmap matches what the device plays
     if the source is the clip that was uploaded. Returns the file's name,
     cluster and the number of bitmap bytes sent.
@@ -716,8 +745,12 @@ async def async_resend_jaw_data(
         processed_file = await async_convert_audio(
             hass, coordinator, local_file, temp_files
         )
+        style, sensitivity = jaw_settings(coordinator)
         bitmap = await async_build_jaw_bitmap(
-            hass, processed_file, data.get("jaw_style") or DEFAULT_JAW_STYLE
+            hass,
+            processed_file,
+            data.get("jaw_style") or style,
+            data.get("jaw_sensitivity") or sensitivity,
         )
     finally:
         remove_temp_files(temp_files)
@@ -870,3 +903,85 @@ async def async_upload_tts(
         )
     finally:
         remove_temp_files(temp_files)
+
+
+def _saved_copies(hass: HomeAssistant) -> dict[str, Path]:
+    """Return the audio files in the UI's upload folder, by filename stem.
+
+    The panel saves every file it uploads there before sending it, so it
+    holds the source of most clips on the device. Blocking. Empty if
+    there's no folder. A stem with several files keeps the first by name.
+    """
+    media_dir = hass.config.media_dirs.get(LOCAL_MEDIA_DIR)
+    if media_dir is None:
+        return {}
+    folder = Path(media_dir) / UPLOAD_FOLDER
+    if not folder.is_dir():
+        return {}
+    copies: dict[str, Path] = {}
+    for path in sorted(folder.iterdir()):
+        if path.is_file() and not path.name.startswith("."):
+            copies.setdefault(path.stem, path)
+    return copies
+
+
+async def async_resend_all_jaw_data(
+    hass: HomeAssistant, adapter: Any, entry_id: str
+) -> dict[str, list[str]]:
+    """Rebuild and send jaw data for every file with a copy in the upload folder.
+
+    Uses the jaw settings set in HA. A file on the device matches a copy
+    with the same name before the extension (boo.mp3 and boo.wav).
+    Returns the names of the files sent, skipped (no copy) and failed (the
+    copy couldn't be converted). Raises HomeAssistantError if the firmware
+    doesn't take jaw data or the file list can't be read.
+    """
+    coordinator = skelly_data(hass, entry_id).coordinator
+    if not jaw_data_supported(coordinator):
+        raise HomeAssistantError("This device's firmware doesn't take jaw data")
+
+    async with coordinator.action_lock:
+        file_list = list(
+            await async_load_file_list_for_change(adapter, coordinator)
+        )
+    copies = await hass.async_add_executor_job(_saved_copies, hass)
+    style, sensitivity = jaw_settings(coordinator)
+
+    # Build every bitmap first, so the lock isn't held while converting
+    bitmaps: list[tuple[str, int, bytes]] = []
+    result: dict[str, list[str]] = {"sent": [], "skipped": [], "failed": []}
+    for file_info in file_list:
+        copy = copies.get(Path(file_info.name).stem)
+        if copy is None:
+            result["skipped"].append(file_info.name)
+            continue
+        temp_files: list[Path] = []
+        try:
+            processed = await async_convert_audio(hass, coordinator, copy, temp_files)
+            bitmap = await async_build_jaw_bitmap(hass, processed, style, sensitivity)
+        except Exception:
+            _LOGGER.exception("Couldn't build jaw data for %s", file_info.name)
+            result["failed"].append(file_info.name)
+            continue
+        finally:
+            remove_temp_files(temp_files)
+        if bitmap:
+            bitmaps.append((file_info.name, file_info.cluster, bitmap))
+        else:
+            result["skipped"].append(file_info.name)  # too short
+
+    async with coordinator.action_lock:
+        for name, cluster, bitmap in bitmaps:
+            await async_send_jaw_data(adapter, cluster, bitmap)
+            result["sent"].append(name)
+
+    _LOGGER.info(
+        "Sent jaw data (%s, sensitivity %d) for %s; no saved copy in My media/%s "
+        "for %s",
+        style,
+        sensitivity,
+        ", ".join(result["sent"]) or "no files",
+        UPLOAD_FOLDER,
+        ", ".join(result["skipped"]) or "none",
+    )
+    return result

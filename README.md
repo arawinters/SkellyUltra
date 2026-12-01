@@ -384,6 +384,11 @@ The integration creates different entities depending on which device type you co
 - **Switches**: Connected (master on/off), Live Mode, Override Chunk Size, Override Chunk Delay, Override Bitrate
 - **Numbers**: Volume, Override Chunk Size Value, Override Chunk Delay Value (pause between upload chunks, 100 ms by default like the phone app)
 - **Buttons**: Trigger Movement, Push Settings to Skelly (see below), Clear Perform History
+- **Jaw settings** (devices with jaw data: Ultra Skelly v68+, 12ft Skelly v14+, Lethal Lily v24+, Ultra Santa; unavailable on older firmware):
+  - **Jaw Style** select: Syllables (default) closes the jaw between syllables; App is the phone app's rule, which on loud clips holds the jaw open through whole phrases
+  - **Jaw Sensitivity** number (1–10, default 5): with Syllables, how often the jaw closes; lower means fewer closes
+  - **Resend Jaw Data** button: rebuilds jaw data with the current settings for every file that has a copy in My media → skelly_ultra (where the panel saves what it uploads) and sends it. Files without a copy are skipped and listed in the log
+  - Uploads and `send_jaw_data` use these settings; both settings are kept across restarts
 
 **Note about entity IDs**: Entity IDs are generated based on:
 

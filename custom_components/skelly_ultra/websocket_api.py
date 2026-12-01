@@ -28,7 +28,13 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
-from .const import CONF_DEVICE_TYPE, DEVICE_TYPE_SKELLY, DOMAIN
+from .const import (
+    CONF_DEVICE_TYPE,
+    DEVICE_TYPE_SKELLY,
+    DOMAIN,
+    LOCAL_MEDIA_DIR,
+    UPLOAD_FOLDER,
+)
 from .skelly_ultra_pkg.constants import MAX_FILENAME_LENGTH
 from .data import SkellyNotFoundError, get_skelly_data, skelly_data, skelly_entries
 from .helpers import (
@@ -50,12 +56,6 @@ _LOGGER = logging.getLogger(__name__)
 # icons (<image_folder>/movement_<part>.png) of each device profile
 IMAGE_URL = f"/{DOMAIN}/images"
 IMAGE_DIR = Path(__file__).parent / "images"
-
-# Folder in the "local" media directory (My media) that a UI uploads files to
-# before sending them to a Skelly. Uploaded files stay there, so they can be
-# sent again from the media library.
-UPLOAD_FOLDER = DOMAIN
-LOCAL_MEDIA_DIR = "local"
 
 _REGISTERED_KEY = f"{DOMAIN}_websocket_registered"
 # Media source ID of the upload folder, or None if there is none

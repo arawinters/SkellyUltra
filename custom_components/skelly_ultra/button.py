@@ -7,14 +7,16 @@ import logging
 from homeassistant.components.button import ButtonEntity
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.device_registry import DeviceInfo
 
+from .const import CAPABILITY_JAW_DATA, UPLOAD_FOLDER
 from .coordinator import SkellyCoordinator
 from .data import SkellyConfigEntry
 from .entity import SkellyCoordinatorEntity, SkellyEntity, async_run_command
-from .helpers import get_device_info
+from .helpers import get_device_info, get_device_profile
 from .perform import PerformManager
+from .uploads import async_resend_all_jaw_data
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -27,15 +29,16 @@ async def async_setup_entry(
     coordinator: SkellyCoordinator = data.coordinator
     device_info = get_device_info(hass, entry)
 
-    async_add_entities(
-        [
-            SkellyTriggerMovementButton(coordinator, entry.entry_id, device_info),
-            SkellyPushSettingsButton(coordinator, entry.entry_id, device_info),
-            SkellyClearPerformHistoryButton(
-                data.perform, entry.entry_id, device_info
-            ),
-        ]
-    )
+    entities: list[ButtonEntity] = [
+        SkellyTriggerMovementButton(coordinator, entry.entry_id, device_info),
+        SkellyPushSettingsButton(coordinator, entry.entry_id, device_info),
+        SkellyClearPerformHistoryButton(data.perform, entry.entry_id, device_info),
+    ]
+    if CAPABILITY_JAW_DATA in get_device_profile(entry)["capabilities"]:
+        entities.append(
+            SkellyResendJawDataButton(coordinator, entry.entry_id, device_info)
+        )
+    async_add_entities(entities)
 
 
 class SkellyTriggerMovementButton(SkellyCoordinatorEntity, ButtonEntity):
@@ -132,3 +135,49 @@ class SkellyClearPerformHistoryButton(SkellyEntity, ButtonEntity):
         """Clear the perform line history."""
         await self._manager.async_clear()
         _LOGGER.info("Cleared perform history")
+
+
+class SkellyResendJawDataButton(SkellyCoordinatorEntity, ButtonEntity):
+    """Button that sends jaw data again for the files on the device.
+
+    Rebuilds each file's jaw data with the current Jaw Style and Jaw
+    Sensitivity from its copy in the upload folder in My media, where the
+    panel saves what it uploads, and sends it. Files without a copy are
+    skipped (and logged). Available while connected on firmware that takes
+    jaw data.
+    """
+
+    _attr_icon = "mdi:account-voice"
+    _attr_entity_category = EntityCategory.CONFIG
+
+    def __init__(
+        self,
+        coordinator: SkellyCoordinator,
+        entry_id: str,
+        device_info: DeviceInfo | None,
+    ) -> None:
+        """Initialize the resend jaw data button."""
+        super().__init__(
+            coordinator, entry_id, device_info, "resend_jaw_data", "Resend Jaw Data"
+        )
+        self._entry_id = entry_id
+
+    @property
+    def available(self) -> bool:
+        """Available while connected on firmware that takes jaw data."""
+        return (
+            super().available
+            and self.coordinator.adapter.client.is_connected
+            and self.coordinator.has_capability(CAPABILITY_JAW_DATA)
+        )
+
+    async def async_press(self) -> None:
+        """Resend; raises HomeAssistantError if no file could get jaw data."""
+        result = await async_resend_all_jaw_data(
+            self.hass, self.coordinator.adapter, self._entry_id
+        )
+        if not result["sent"]:
+            raise HomeAssistantError(
+                f"No file on the Skelly has a saved copy in My media/{UPLOAD_FOLDER} "
+                "to build jaw data from"
+            )

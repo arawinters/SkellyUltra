@@ -232,7 +232,7 @@ send_jaw_data:
           mode: box
     jaw_style:
       name: Jaw style
-      description: How to pick when the jaw opens. "syllables" (the default) opens on each syllable and closes between them, which works on loud, mastered clips. "app" is the phone app's rule, which on loud clips keeps the jaw open through whole phrases.
+      description: How to pick when the jaw opens. "syllables" opens on each syllable and closes between them, which works on loud, mastered clips. "app" is the phone app's rule, which on loud clips keeps the jaw open through whole phrases. Defaults to the Skelly's Jaw Style setting.
       required: false
       example: "syllables"
       selector:
@@ -240,6 +240,17 @@ send_jaw_data:
           options:
             - "syllables"
             - "app"
+    jaw_sensitivity:
+      name: Jaw sensitivity
+      description: With the "syllables" style, how often the jaw closes, 1 (least) to 10 (most). Defaults to the Skelly's Jaw Sensitivity setting (5 unless changed).
+      required: false
+      example: 5
+      selector:
+        number:
+          min: 1
+          max: 10
+          step: 1
+          mode: slider
 
 edit_file:
   name: Edit file

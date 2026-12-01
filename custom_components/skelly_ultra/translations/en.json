@@ -67,6 +67,15 @@
       "connected": {
         "name": "Connected"
       }
+    },
+    "select": {
+      "jaw_style": {
+        "name": "Jaw style",
+        "state": {
+          "syllables": "Syllables",
+          "app": "App (peaks)"
+        }
+      }
     }
   },
   "services": {
@@ -246,7 +255,11 @@
         },
         "jaw_style": {
           "name": "Jaw style",
-          "description": "How to pick when the jaw opens. 'syllables' (the default) opens on each syllable and closes between them, which works on loud, mastered clips. 'app' is the phone app's rule, which on loud clips keeps the jaw open through whole phrases."
+          "description": "How to pick when the jaw opens. 'syllables' opens on each syllable and closes between them, which works on loud, mastered clips. 'app' is the phone app's rule, which on loud clips keeps the jaw open through whole phrases. Defaults to the Skelly's Jaw Style setting."
+        },
+        "jaw_sensitivity": {
+          "name": "Jaw sensitivity",
+          "description": "With the 'syllables' style, how often the jaw closes, 1 (least) to 10 (most). Defaults to the Skelly's Jaw Sensitivity setting (5 unless changed)."
         }
       }
     },

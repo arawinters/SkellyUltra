@@ -35,7 +35,7 @@ from .data import SkellyNotFoundError, get_skelly_data, skelly_data
 from .helpers import resolve_skelly
 from .perform import SERVICE_PERFORM, async_perform
 from .skelly_ultra_pkg.client import ConnectionLostError
-from .skelly_ultra_pkg.jaw import JAW_STYLES
+from .skelly_ultra_pkg.jaw import JAW_STYLES, MAX_JAW_SENSITIVITY, MIN_JAW_SENSITIVITY
 from .uploads import (
     FILE_TRANSFERS_KEY,
     async_resend_jaw_data,
@@ -181,6 +181,10 @@ SERVICE_SEND_JAW_DATA = vol.Schema(
             vol.Optional("file_index"): vol.All(vol.Coerce(int), vol.Range(min=0)),
             vol.Optional("cluster"): vol.All(vol.Coerce(int), vol.Range(min=0)),
             vol.Optional("jaw_style"): vol.In(JAW_STYLES),
+            vol.Optional("jaw_sensitivity"): vol.All(
+                vol.Coerce(int),
+                vol.Range(min=MIN_JAW_SENSITIVITY, max=MAX_JAW_SENSITIVITY),
+            ),
         },
         cv.has_at_least_one_key("filename", "file_index"),
     )

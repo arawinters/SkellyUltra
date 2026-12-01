@@ -5,15 +5,19 @@ from __future__ import annotations
 from functools import partial
 
 from homeassistant.components.select import SelectEntity
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.restore_state import RestoreEntity
 
+from .const import CAPABILITY_JAW_DATA, JAW_STYLE_KEY
 from .coordinator import SkellyCoordinator
 from .data import SkellyConfigEntry
 from .entity import SkellyCoordinatorEntity
 from .helpers import get_device_info, get_device_profile
 from .skelly_ultra_pkg.audio_processor import AudioProcessor
+from .skelly_ultra_pkg.jaw import DEFAULT_JAW_STYLE, JAW_STYLES
 
 # Bitrate options for MP3 encoding
 # MP3 bitrates for uploads; 32k is the lowest MPEG-1 (44.1 kHz) allows
@@ -51,6 +55,8 @@ async def async_setup_entry(
         )
 
     entities.append(SkellyBitrateSelect(coordinator, entry.entry_id, device_info))
+    if CAPABILITY_JAW_DATA in profile["capabilities"]:
+        entities.append(SkellyJawStyleSelect(coordinator, entry.entry_id, device_info))
 
     async_add_entities(entities)
 
@@ -190,4 +196,53 @@ class SkellyBitrateSelect(SkellyCoordinatorEntity, SelectEntity):
             )
 
         self.coordinator.async_update_data_optimistic("bitrate_override", option)
+        self.async_write_ha_state()
+
+
+class SkellyJawStyleSelect(SkellyCoordinatorEntity, SelectEntity, RestoreEntity):
+    """How uploads and send_jaw_data pick when the jaw opens.
+
+    A setting kept in HA (restored after a restart), not on the device:
+    "syllables" closes the jaw between syllables, "app" is the phone app's
+    rule (see skelly_ultra_pkg.jaw). Unavailable while the firmware doesn't
+    take jaw data.
+    """
+
+    _attr_icon = "mdi:account-voice"
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_translation_key = "jaw_style"
+    _attr_options = list(JAW_STYLES)
+
+    def __init__(
+        self,
+        coordinator: SkellyCoordinator,
+        entry_id: str,
+        device_info: DeviceInfo | None,
+    ) -> None:
+        """Initialize the jaw style select entity."""
+        super().__init__(coordinator, entry_id, device_info, "jaw_style", "Jaw Style")
+
+    async def async_added_to_hass(self) -> None:
+        """Restore the last chosen style."""
+        await super().async_added_to_hass()
+        last = await self.async_get_last_state()
+        if last is not None and last.state in JAW_STYLES:
+            self.coordinator.async_update_data_optimistic(JAW_STYLE_KEY, last.state)
+
+    @property
+    def available(self) -> bool:
+        """Available while the firmware takes jaw data."""
+        return super().available and self.coordinator.has_capability(
+            CAPABILITY_JAW_DATA
+        )
+
+    @property
+    def current_option(self) -> str:
+        """Return the chosen style, or the default."""
+        style = self.coordinator_data.get(JAW_STYLE_KEY)
+        return style if style in JAW_STYLES else DEFAULT_JAW_STYLE
+
+    async def async_select_option(self, option: str) -> None:
+        """Choose the style for the next uploads and jaw data sends."""
+        self.coordinator.async_update_data_optimistic(JAW_STYLE_KEY, option)
         self.async_write_ha_state()
