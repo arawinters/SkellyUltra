@@ -125,8 +125,18 @@ async def test_list_files(hass, setup_integration, device, hass_ws_client):
             },
         ],
         "light_scene": 0,  # LightScene.CUSTOM
+        "jaw": None,  # no jaw data sent from HA yet
+        "saved_copy": False,
     }
     assert files["laugh.mp3"]["enabled"] is False
+    assert result["jaw"] == {
+        "supported": True,
+        "styles": ["app", "syllables"],
+        "default_style": "syllables",
+        "min_sensitivity": 1,
+        "max_sensitivity": 10,
+        "default_sensitivity": 5,
+    }
 
     profile = result["device_profile"]
     assert profile["type"] == "ultra_skelly"

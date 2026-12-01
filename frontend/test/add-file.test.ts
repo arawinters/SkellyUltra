@@ -133,6 +133,7 @@ async function showDialog(
 		uploadTarget?: string | null;
 		readOnlyReason?: string;
 		files?: FileEntry[];
+		jaw?: boolean; // the Skelly takes jaw data
 	} = {},
 ) {
 	const el = document.createElement(ADD_FILE_DIALOG_ELEMENT) as SkAddFileDialog;
@@ -144,6 +145,9 @@ async function showDialog(
 	el.uploadTarget = "uploadTarget" in options ? options.uploadTarget : FOLDER;
 	el.readOnlyReason = options.readOnlyReason;
 	el.send = send;
+	if (options.jaw) {
+		el.jaw = payload.jaw;
+	}
 	document.body.append(el);
 	await el.open();
 	await settle(el);
@@ -369,6 +373,63 @@ describe("add file dialog", () => {
 			filePath: "https://x.org/sounds/Scream%201.mp3",
 			filename: "Scream 1.mp3",
 		});
+	});
+
+	it("sends with the mouth movement settings on firmware with jaw data", async () => {
+		const { el, send } = await showDialog({ jaw: true });
+		const fields = root$(el).querySelector("fieldset.jaw") as HTMLElement;
+		expect(fields.querySelector("legend")?.textContent).toBe("Mouth movement");
+		const style = fields.querySelector("select.jaw-style") as HTMLSelectElement;
+		// The default first
+		expect([...style.options].map((o) => o.textContent?.trim())).toEqual([
+			"Syllables",
+			"App (peaks)",
+		]);
+		const slider = fields.querySelector(
+			"input.jaw-sensitivity",
+		) as HTMLInputElement;
+		expect(slider.value).toBe("5");
+		slider.value = "2";
+		slider.dispatchEvent(new Event("input"));
+		await settle(el);
+		expect(fields.querySelector(".jaw-value")?.textContent?.trim()).toBe("2");
+
+		tab(el, "URL").click();
+		await settle(el);
+		await type(
+			el,
+			root$(el).querySelector("#url") as HTMLInputElement,
+			"https://x.org/boo.mp3",
+		);
+		sendButton(el).click();
+		await settle(el);
+		expect(send).toHaveBeenCalledWith({
+			filePath: "https://x.org/boo.mp3",
+			filename: "boo.mp3",
+			jaw: { style: "syllables", sensitivity: 2 },
+		});
+	});
+
+	it("turns off the sensitivity with the app's style", async () => {
+		const { el } = await showDialog({ jaw: true });
+		const style = root$(el).querySelector(
+			"select.jaw-style",
+		) as HTMLSelectElement;
+		style.value = "app";
+		style.dispatchEvent(new Event("change"));
+		await settle(el);
+		const slider = root$(el).querySelector(
+			"input.jaw-sensitivity",
+		) as HTMLInputElement;
+		expect(slider.disabled).toBe(true);
+		expect(root$(el).querySelector(".jaw-hint")?.textContent).toContain(
+			"phone app",
+		);
+	});
+
+	it("has no mouth movement settings without jaw data", async () => {
+		const { el } = await showDialog();
+		expect(root$(el).querySelector("fieldset.jaw")).toBeNull();
 	});
 
 	it("keeps a name the user typed", async () => {
@@ -706,11 +767,14 @@ describe("add file dialog: several files", () => {
 		await type(el, stemInput(el, 1), "take two");
 		sendButton(el).click();
 		await settle(el);
-		expect(sendBatch).toHaveBeenCalledWith([
-			{ file: files[0], filename: "Line one.mp3" },
-			{ file: files[1], filename: "take two.mp3" },
-			{ file: files[2], filename: "laugh.mp3" },
-		]);
+		expect(sendBatch).toHaveBeenCalledWith(
+			[
+				{ file: files[0], filename: "Line one.mp3" },
+				{ file: files[1], filename: "take two.mp3" },
+				{ file: files[2], filename: "laugh.mp3" },
+			],
+			undefined, // no jaw settings without jaw data support
+		);
 		// Uploads to HA are the queue's job
 		expect(hass.fetchWithAuth).not.toHaveBeenCalled();
 		expect(send).not.toHaveBeenCalled();

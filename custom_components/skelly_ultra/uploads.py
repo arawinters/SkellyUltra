@@ -35,7 +35,7 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.util import raise_if_invalid_path, slugify
 
-from .const import CAPABILITY_JAW_DATA, DOMAIN
+from .const import CAPABILITY_JAW_DATA, DOMAIN, UPLOAD_FOLDER
 from .data import get_skelly_data, skelly_data
 from .file_order import MAX_ENABLED_FILES, async_write_file_order
 from .file_settings import (
@@ -54,6 +54,7 @@ from .skelly_ultra_pkg.file_transfer import (
     FileTransferManager,
 )
 from .skelly_ultra_pkg.jaw import (
+    DEFAULT_JAW_SENSITIVITY,
     DEFAULT_JAW_STYLE,
     MAX_JAW_DATA_BYTES,
     jaw_bitmap_from_file,
@@ -359,8 +360,14 @@ async def async_upload_audio(
     entry_id: str,
     local_file: Path,
     target_filename: str,
+    *,
+    jaw_style: str | None = None,
+    jaw_sensitivity: int | None = None,
 ) -> str:
     """Convert a local audio file and upload it to the device.
+
+    On firmware with jaw data, jaw data built with `jaw_style` and
+    `jaw_sensitivity` (the defaults if None) is sent after the upload.
 
     Normalizes and validates `target_filename`, converts `local_file` to the
     device's 44.1 kHz mono MP3 format (honoring the bitrate override), and
@@ -416,8 +423,12 @@ async def async_upload_audio(
 
         # Jaw data is built from the converted MP3, since that is what the
         # device plays (PROTOCOL.md section 13)
+        jaw = (
+            jaw_style or DEFAULT_JAW_STYLE,
+            jaw_sensitivity or DEFAULT_JAW_SENSITIVITY,
+        )
         jaw_bitmap = await _async_jaw_bitmap_for_upload(
-            hass, coordinator, processed_file, target_filename
+            hass, coordinator, processed_file, target_filename, *jaw
         )
 
         # Acquire lock to prevent concurrent coordinator updates during file transfer
@@ -550,14 +561,20 @@ async def async_upload_audio(
         _LOGGER.debug("Refreshing file list after successful upload")
         await coordinator.async_refresh_file_list()
 
+    jaw_clips = skelly_data(hass, entry_id).jaw
     if jaw_bitmap is not None:
         await _async_send_upload_jaw_data(
             adapter,
             coordinator,
+            jaw_clips,
             target_filename,
             existing_file.cluster if existing_file else None,
             jaw_bitmap,
+            jaw,
         )
+    if jaw_clips is not None:
+        # A UI may have saved a copy of this file in the upload folder
+        await jaw_clips.async_refresh_copies()
 
     return target_filename
 
@@ -593,11 +610,14 @@ def jaw_data_supported(coordinator: Any) -> bool:
 
 
 async def async_build_jaw_bitmap(
-    hass: HomeAssistant, mp3_file: Path, style: str = DEFAULT_JAW_STYLE
+    hass: HomeAssistant,
+    mp3_file: Path,
+    style: str = DEFAULT_JAW_STYLE,
+    sensitivity: int = DEFAULT_JAW_SENSITIVITY,
 ) -> bytes:
     """Build the jaw bitmap for a converted MP3 (see skelly_ultra_pkg.jaw)."""
     return await hass.async_add_executor_job(
-        jaw_bitmap_from_file, mp3_file, MAX_JAW_DATA_BYTES, style
+        jaw_bitmap_from_file, mp3_file, MAX_JAW_DATA_BYTES, style, sensitivity
     )
 
 
@@ -627,7 +647,12 @@ async def async_send_jaw_data(adapter: Any, cluster: int, bitmap: bytes) -> int:
 
 
 async def _async_jaw_bitmap_for_upload(
-    hass: HomeAssistant, coordinator: Any, mp3_file: Path, filename: str
+    hass: HomeAssistant,
+    coordinator: Any,
+    mp3_file: Path,
+    filename: str,
+    style: str,
+    sensitivity: int,
 ) -> bytes | None:
     """Return the jaw bitmap to send after uploading a file, or None.
 
@@ -638,7 +663,7 @@ async def _async_jaw_bitmap_for_upload(
     if not jaw_data_supported(coordinator):
         return None
     try:
-        bitmap = await async_build_jaw_bitmap(hass, mp3_file)
+        bitmap = await async_build_jaw_bitmap(hass, mp3_file, style, sensitivity)
     except Exception:
         _LOGGER.exception(
             "Couldn't build jaw data for %s; uploading it without", filename
@@ -653,15 +678,18 @@ async def _async_jaw_bitmap_for_upload(
 async def _async_send_upload_jaw_data(
     adapter: Any,
     coordinator: Any,
+    jaw_clips: Any,
     filename: str,
     known_cluster: int | None,
     bitmap: bytes,
+    jaw: tuple[str, int],
 ) -> None:
     """Send jaw data for a file just uploaded, like the phone app does.
 
     The file's cluster comes from the refreshed file list, or for an
-    overwrite from the list before the upload. Errors are logged, not
-    raised, since the upload itself succeeded.
+    overwrite from the list before the upload. The jaw settings `jaw` are
+    remembered for the file. Errors are logged, not raised, since the
+    upload itself succeeded.
     """
     new_file = next((f for f in coordinator.file_list if f.name == filename), None)
     cluster = new_file.cluster if new_file is not None else known_cluster
@@ -679,27 +707,39 @@ async def _async_send_upload_jaw_data(
         _LOGGER.exception("Failed to send jaw data for %s", filename)
         return
     _LOGGER.info(
-        "Sent jaw data for %s (cluster %d, %d bytes)", filename, cluster, sent
+        "Sent jaw data for %s (cluster %d, %d bytes, %s %d)",
+        filename,
+        cluster,
+        sent,
+        *jaw,
     )
+    if jaw_clips is not None:
+        await jaw_clips.async_set(cluster, filename, *jaw)
 
 
 async def async_resend_jaw_data(
     hass: HomeAssistant, adapter: Any, entry_id: str, data: dict[str, Any]
 ) -> dict[str, Any]:
-    """Build jaw data from an audio source and send it for a file on the device.
+    """Build jaw data and send it for a file on the device.
 
-    `data` has `file_path` (any source send_file takes), the file, by
-    `filename` or by `file_index` and `cluster`, and optionally
-    `jaw_style` (one of jaw.JAW_STYLES, default DEFAULT_JAW_STYLE). The audio is converted as
-    an upload would convert it, so the bitmap matches what the device plays
-    if the source is the clip that was uploaded. Returns the file's name,
-    cluster and the number of bitmap bytes sent.
+    `data` has the file, by `filename` or by `file_index` and `cluster`;
+    optionally `file_path`, the audio to build it from (any source
+    send_file takes), and `jaw_style` and `jaw_sensitivity` (the defaults
+    if left out). Without `file_path` the file's saved copy in the upload
+    folder is used. The audio is converted as an upload would convert it,
+    so the bitmap matches what the device plays if the source is the clip
+    that was uploaded. The settings are remembered for the file. Returns
+    the file's name, cluster, the number of bitmap bytes sent, and the
+    style and sensitivity used.
     """
-    coordinator = skelly_data(hass, entry_id).coordinator
+    skelly = skelly_data(hass, entry_id)
+    coordinator = skelly.coordinator
     filename = data.get("filename")
     file_index = data.get("file_index")
     cluster = data.get("cluster")
     check_file_selector(filename, file_index, cluster)
+    style = data.get("jaw_style") or DEFAULT_JAW_STYLE
+    sensitivity = data.get("jaw_sensitivity") or DEFAULT_JAW_SENSITIVITY
 
     if not jaw_data_supported(coordinator):
         firmware = coordinator.firmware_version
@@ -708,16 +748,31 @@ async def async_resend_jaw_data(
             + (f" (firmware v{firmware})" if firmware is not None else "")
         )
 
+    async with coordinator.action_lock:
+        file_list = await async_load_file_list_for_change(adapter, coordinator)
+        file_info = find_file(file_list, filename, file_index, cluster)
+
     temp_files: list[Path] = []
     try:
-        local_file = await async_resolve_audio_source(
-            hass, data["file_path"], temp_files
-        )
+        if data.get("file_path"):
+            local_file = await async_resolve_audio_source(
+                hass, data["file_path"], temp_files
+            )
+        else:
+            if skelly.jaw is not None:
+                await skelly.jaw.async_refresh_copies()
+            local_file = skelly.jaw.copy_of(file_info.name) if skelly.jaw else None
+            if local_file is None:
+                raise HomeAssistantError(
+                    f"There's no saved copy of {file_info.name} in My media/"
+                    f"{UPLOAD_FOLDER} to build jaw data from; give file_path, "
+                    "or upload the file again"
+                )
         processed_file = await async_convert_audio(
             hass, coordinator, local_file, temp_files
         )
         bitmap = await async_build_jaw_bitmap(
-            hass, processed_file, data.get("jaw_style") or DEFAULT_JAW_STYLE
+            hass, processed_file, style, sensitivity
         )
     finally:
         remove_temp_files(temp_files)
@@ -727,16 +782,24 @@ async def async_resend_jaw_data(
         )
 
     async with coordinator.action_lock:
-        file_list = await async_load_file_list_for_change(adapter, coordinator)
-        file_info = find_file(file_list, filename, file_index, cluster)
         sent = await async_send_jaw_data(adapter, file_info.cluster, bitmap)
     _LOGGER.info(
-        "Sent jaw data for %s (cluster %d, %d bytes)",
+        "Sent jaw data for %s (cluster %d, %d bytes, %s %d)",
         file_info.name,
         file_info.cluster,
         sent,
+        style,
+        sensitivity,
     )
-    return {"filename": file_info.name, "cluster": file_info.cluster, "bytes": sent}
+    if skelly.jaw is not None:
+        await skelly.jaw.async_set(file_info.cluster, file_info.name, style, sensitivity)
+    return {
+        "filename": file_info.name,
+        "cluster": file_info.cluster,
+        "bytes": sent,
+        "jaw_style": style,
+        "jaw_sensitivity": sensitivity,
+    }
 
 
 async def _async_put_new_file_first(
@@ -833,6 +896,8 @@ async def async_upload_tts(
     target_filename: str | None = None,
     language: str | None = None,
     options: dict[str, Any] | None = None,
+    jaw_style: str | None = None,
+    jaw_sensitivity: int | None = None,
 ) -> str:
     """Speak a message with a TTS entity and upload it as a device file.
 
@@ -866,7 +931,13 @@ async def async_upload_tts(
             raise transfer_failed(hass, entry_id, exc) from exc
 
         return await async_upload_audio(
-            hass, adapter, entry_id, local_file, target_filename
+            hass,
+            adapter,
+            entry_id,
+            local_file,
+            target_filename,
+            jaw_style=jaw_style,
+            jaw_sensitivity=jaw_sensitivity,
         )
     finally:
         remove_temp_files(temp_files)

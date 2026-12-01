@@ -14,6 +14,7 @@ from .const import DOMAIN
 if TYPE_CHECKING:
     from .client_adapter import SkellyClientAdapter
     from .coordinator import SkellyCoordinator
+    from .jaw_clips import JawClips
     from .media_player import SkellyLiveMediaPlayer
     from .perform import PerformManager
     from .sensor import SkellyFileTransferProgressSensor
@@ -30,6 +31,8 @@ class SkellyData:
     adapter: SkellyClientAdapter
     coordinator: SkellyCoordinator
     perform: PerformManager
+    # Per-file jaw settings and saved copies; None only in tests
+    jaw: JawClips | None = None
     # Registered by the entities when they're added, so a disabled one
     # (never added) isn't used
     live_media_player: SkellyLiveMediaPlayer | None = None

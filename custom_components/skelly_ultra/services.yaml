@@ -96,6 +96,27 @@ send_file:
       example: "announcement.mp3"
       selector:
         text:
+    jaw_style:
+      name: Jaw style
+      description: On firmware with jaw data, how the jaw data sent after the upload picks when the jaw opens. "syllables" opens on each syllable and closes between them; "app" is the phone app's rule. Defaults to syllables.
+      required: false
+      example: "syllables"
+      selector:
+        select:
+          options:
+            - "syllables"
+            - "app"
+    jaw_sensitivity:
+      name: Jaw sensitivity
+      description: With the "syllables" style, how often the jaw closes, 1 (least) to 10 (most). Defaults to 5.
+      required: false
+      example: 5
+      selector:
+        number:
+          min: 1
+          max: 10
+          step: 1
+          mode: slider
 
 send_file_from_tts:
   name: Send file from TTS
@@ -143,6 +164,27 @@ send_file_from_tts:
       example: '{"voice": "21m00Tcm4TlvDq8ikWAM"}'
       selector:
         object:
+    jaw_style:
+      name: Jaw style
+      description: On firmware with jaw data, how the jaw data sent after the upload picks when the jaw opens. "syllables" opens on each syllable and closes between them; "app" is the phone app's rule. Defaults to syllables.
+      required: false
+      example: "syllables"
+      selector:
+        select:
+          options:
+            - "syllables"
+            - "app"
+    jaw_sensitivity:
+      name: Jaw sensitivity
+      description: With the "syllables" style, how often the jaw closes, 1 (least) to 10 (most). Defaults to 5.
+      required: false
+      example: 5
+      selector:
+        number:
+          min: 1
+          max: 10
+          step: 1
+          mode: slider
 
 delete_file:
   name: Delete file
@@ -198,8 +240,8 @@ send_jaw_data:
       example: "sensor.skelly_ultra_volume"
     file_path:
       name: File path
-      description: The audio to build the jaw data from, normally the clip that was uploaded. Takes the same sources as send_file (a local path in a folder listed in allowlist_external_dirs, an HTTP/HTTPS URL, a /media/... path or a media source ID). It is converted as for an upload, so the data matches what the device plays.
-      required: true
+      description: The audio to build the jaw data from, normally the clip that was uploaded. Takes the same sources as send_file (a local path in a folder listed in allowlist_external_dirs, an HTTP/HTTPS URL, a /media/... path or a media source ID). It is converted as for an upload, so the data matches what the device plays. Leave it out to use the file's saved copy in My media/skelly_ultra, where the Skelly panel saves what it uploads.
+      required: false
       example: "/media/local/sounds/announcement.mp3"
       selector:
         text:
@@ -232,7 +274,7 @@ send_jaw_data:
           mode: box
     jaw_style:
       name: Jaw style
-      description: How to pick when the jaw opens. "syllables" (the default) opens on each syllable and closes between them, which works on loud, mastered clips. "app" is the phone app's rule, which on loud clips keeps the jaw open through whole phrases.
+      description: How to pick when the jaw opens. "syllables" opens on each syllable and closes between them, which works on loud, mastered clips. "app" is the phone app's rule, which on loud clips keeps the jaw open through whole phrases. Defaults to syllables.
       required: false
       example: "syllables"
       selector:
@@ -240,6 +282,17 @@ send_jaw_data:
           options:
             - "syllables"
             - "app"
+    jaw_sensitivity:
+      name: Jaw sensitivity
+      description: With the "syllables" style, how often the jaw closes, 1 (least) to 10 (most). Defaults to 5.
+      required: false
+      example: 5
+      selector:
+        number:
+          min: 1
+          max: 10
+          step: 1
+          mode: slider
 
 edit_file:
   name: Edit file

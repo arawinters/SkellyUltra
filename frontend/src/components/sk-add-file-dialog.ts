@@ -34,16 +34,24 @@ import {
 	uploadProblem,
 } from "../api/media";
 import { messageStem, type TtsSpeech } from "../api/tts";
-import type { DeviceProfile, FileEntry, TransferSettings } from "../api/types";
+import type {
+	DeviceProfile,
+	FileEntry,
+	JawInfo,
+	JawSettings,
+	TransferSettings,
+} from "../api/types";
 import type { HomeAssistant } from "../ha-types";
 import { strings } from "../strings";
 import { sharedStyles } from "../styles";
+import { defaultJaw, jawStyles, renderJawFields } from "./jaw-fields";
 import type { MediaPickDetail } from "./sk-media-browser";
 import type { SkTtsForm, TtsChangeDetail } from "./sk-tts-form";
 
 // What to send to the Skelly and the name to store it under: a file_path
-// for send_file, or speech for send_file_from_tts
-export type SendRequest = { filename: string } & (
+// for send_file, or speech for send_file_from_tts. jaw: how to build its
+// mouth movement (left out on firmware without jaw data)
+export type SendRequest = { filename: string; jaw?: JawSettings } & (
 	| { filePath: string; speech?: undefined }
 	| { speech: TtsSpeech; filePath?: undefined }
 );
@@ -54,9 +62,11 @@ export type SendHandler = (request: SendRequest) => void;
 
 // Several files picked in the Upload tab, with their names on the Skelly
 // (.mp3 included). The panel queues them, uploads each to Home Assistant
-// and sends them one after another; the dialog is closed by then.
+// and sends them one after another; the dialog is closed by then. jaw
+// applies to every file (left out on firmware without jaw data).
 export type BatchSendHandler = (
 	files: { file: File; filename: string }[],
+	jaw?: JawSettings,
 ) => void;
 
 // Reads a picked file's length in seconds (null if it can't), for the free
@@ -118,6 +128,8 @@ export class SkAddFileDialog extends LitElement {
 	@property({ attribute: false }) readDuration: DurationReader = audioDuration;
 	// The Skelly's chunk size and bitrate overrides, changed right here
 	@property({ attribute: false }) transferSettings?: TransferSettings;
+	// The Skelly's jaw data support; no Mouth movement fields without it
+	@property({ attribute: false }) jaw?: JawInfo;
 
 	@state() private _tab: AddFileTab = "media";
 	@state() private _stem = "";
@@ -135,11 +147,27 @@ export class SkAddFileDialog extends LitElement {
 	@state() private _dragOver = false;
 	private _abort?: AbortController;
 
+	// The mouth movement settings picked; undefined: the defaults
+	@state() private _jaw?: JawSettings;
+
 	@query("dialog") private _dialog?: HTMLDialogElement;
 
 	static styles = [
 		sharedStyles,
+		jawStyles,
 		css`
+			fieldset.jaw {
+				margin: 16px 0 0;
+				padding: 8px 12px 12px;
+				border: 1px solid var(--divider-color);
+				border-radius: 8px;
+			}
+
+			fieldset.jaw legend {
+				padding: 0 4px;
+				font-weight: 500;
+			}
+
 			dialog {
 				box-sizing: border-box;
 				width: min(560px, calc(100vw - 32px));
@@ -408,6 +436,7 @@ export class SkAddFileDialog extends LitElement {
 		this._uploading = false;
 		this._error = undefined;
 		this._dragOver = false;
+		this._jaw = undefined; // the defaults
 		await this.updateComplete;
 		if (this._dialog && !this._dialog.open) {
 			this._dialog.showModal();
@@ -480,6 +509,7 @@ export class SkAddFileDialog extends LitElement {
 						? this._renderBatch(profile)
 						: this._renderName(profile)
 				}
+				${this._renderJaw()}
 				<sk-transfer-settings
 					.hass=${this.hass}
 					.settings=${this.transferSettings}
@@ -959,16 +989,42 @@ export class SkAddFileDialog extends LitElement {
 		}
 	}
 
+	// The mouth movement settings for what's sent, on firmware with jaw data
+	private _renderJaw() {
+		const info = this.jaw;
+		const jaw = this._sendJaw;
+		if (!info || !jaw) {
+			return nothing;
+		}
+		return html`
+			<fieldset class="jaw">
+				<legend>${strings.jawTitle}</legend>
+				${renderJawFields(info, jaw, this._uploading, (value) => {
+					this._jaw = value;
+				})}
+			</fieldset>
+		`;
+	}
+
+	// The jaw settings to send with, or undefined without jaw data
+	private get _sendJaw(): JawSettings | undefined {
+		if (!this.jaw?.supported) {
+			return undefined;
+		}
+		return this._jaw ?? defaultJaw(this.jaw);
+	}
+
 	private async _send(tab: AddFileTab) {
 		const profile = this.profile;
 		if (!profile || this._blockedReason(profile, tab) !== undefined) {
 			return;
 		}
 		const filename = filenameOf(this._stem);
+		const jaw = this._sendJaw;
 		if (tab === "tts") {
 			const speech = this._tts.speech;
 			if (speech) {
-				this.send?.({ speech, filename });
+				this.send?.({ speech, filename, jaw });
 				this.close();
 			}
 			return;
@@ -980,6 +1036,7 @@ export class SkAddFileDialog extends LitElement {
 					file: entry.file,
 					filename: filenameOf(entry.stem),
 				})),
+				jaw,
 			);
 			this.close();
 			return;
@@ -1023,7 +1080,7 @@ export class SkAddFileDialog extends LitElement {
 			}
 			filePath = url;
 		}
-		this.send?.({ filePath, filename });
+		this.send?.({ filePath, filename, jaw });
 		this.close();
 	}
 

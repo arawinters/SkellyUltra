@@ -369,7 +369,13 @@ async def test_send_jaw_data_by_name(hass, setup_integration, device, speech):
         file_path=str(speech),
         filename="hello.mp3",
     )
-    assert result == {"filename": "hello.mp3", "cluster": hello.cluster, "bytes": 4}
+    assert result == {
+        "filename": "hello.mp3",
+        "cluster": hello.cluster,
+        "bytes": 4,
+        "jaw_style": "syllables",
+        "jaw_sensitivity": 5,
+    }
     assert device.jaw_writes == [(hello.cluster, hello.jaw)]
     assert mostly_open(hello.jaw[:2]) and hello.jaw[3] == 0
 

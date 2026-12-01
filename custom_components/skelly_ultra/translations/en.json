@@ -153,6 +153,14 @@
         "target_filename": {
           "name": "Target filename",
           "description": "Name to save the file as on the device (without extension). The .mp3 extension will be added automatically."
+        },
+        "jaw_style": {
+          "name": "Jaw style",
+          "description": "On firmware with jaw data, how the jaw data sent after the upload picks when the jaw opens. 'syllables' opens on each syllable and closes between them; 'app' is the phone app's rule. Defaults to syllables."
+        },
+        "jaw_sensitivity": {
+          "name": "Jaw sensitivity",
+          "description": "With the 'syllables' style, how often the jaw closes, 1 (least) to 10 (most). Defaults to 5."
         }
       }
     },
@@ -187,6 +195,14 @@
         "tts_options": {
           "name": "TTS options",
           "description": "Options for the TTS entity, such as voice."
+        },
+        "jaw_style": {
+          "name": "Jaw style",
+          "description": "On firmware with jaw data, how the jaw data sent after the upload picks when the jaw opens. 'syllables' opens on each syllable and closes between them; 'app' is the phone app's rule. Defaults to syllables."
+        },
+        "jaw_sensitivity": {
+          "name": "Jaw sensitivity",
+          "description": "With the 'syllables' style, how often the jaw closes, 1 (least) to 10 (most). Defaults to 5."
         }
       }
     },
@@ -230,7 +246,7 @@
         },
         "file_path": {
           "name": "File path",
-          "description": "The audio to build the jaw data from, normally the clip that was uploaded. Takes the same sources as send_file. It is converted as for an upload, so the data matches what the device plays."
+          "description": "The audio to build the jaw data from, normally the clip that was uploaded. Takes the same sources as send_file. It is converted as for an upload, so the data matches what the device plays. Leave it out to use the file's saved copy in My media/skelly_ultra, where the Skelly panel saves what it uploads."
         },
         "filename": {
           "name": "Filename",
@@ -246,7 +262,11 @@
         },
         "jaw_style": {
           "name": "Jaw style",
-          "description": "How to pick when the jaw opens. 'syllables' (the default) opens on each syllable and closes between them, which works on loud, mastered clips. 'app' is the phone app's rule, which on loud clips keeps the jaw open through whole phrases."
+          "description": "How to pick when the jaw opens. 'syllables' opens on each syllable and closes between them, which works on loud, mastered clips. 'app' is the phone app's rule, which on loud clips keeps the jaw open through whole phrases. Defaults to syllables."
+        },
+        "jaw_sensitivity": {
+          "name": "Jaw sensitivity",
+          "description": "With the 'syllables' style, how often the jaw closes, 1 (least) to 10 (most). Defaults to 5."
         }
       }
     },

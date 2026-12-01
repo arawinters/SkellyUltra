@@ -16,15 +16,17 @@ They differ in which windows are open:
   absolute sample is above the mean of all window peaks. On loud,
   limited audio nearly every speech window peaks near full scale, so the
   jaw opens at the start of a phrase and stays open to its end.
-- "syllables": a window is open if its level (RMS) is at least
-  JAW_SYLLABLE_DEPTH of the loudest window around it
+- "syllables": a window is open if its level (RMS) is at least a share
+  (the depth) of the loudest window around it
   (JAW_SYLLABLE_NEIGHBORS on each side) and above JAW_SYLLABLE_FLOOR of
   the loudest window in the clip. The jaw then opens on each syllable and
   closes in the dips between them, however loud the clip is mastered.
   Open windows with no open neighbor are dropped, since the jaw can't
   follow a 60 ms flick. Speech with no dip between words would still
-  hold the jaw open, so an open run longer than JAW_SYLLABLE_MAX_OPEN
-  windows is closed at its quietest window, until none is that long.
+  hold the jaw open, so an open run longer than a set number of windows
+  is closed at its quietest window, until none is that long. The
+  sensitivity (1-10, JAW_SENSITIVITY_LEVELS) sets the depth and that
+  longest run together: lower means fewer closes.
 """
 
 from __future__ import annotations
@@ -47,12 +49,29 @@ DEFAULT_JAW_STYLE = JAW_STYLE_SYLLABLES
 
 # "syllables": windows on each side whose loudest sets the local level
 JAW_SYLLABLE_NEIGHBORS = 3
-# "syllables": open at this share of the local level or more
-JAW_SYLLABLE_DEPTH = 0.75
 # "syllables": windows quieter than this share of the loudest stay shut
 JAW_SYLLABLE_FLOOR = 0.25
-# "syllables": the most windows the jaw stays open in a row (360 ms)
-JAW_SYLLABLE_MAX_OPEN = 6
+
+# "syllables" sensitivity -> (depth, longest open run in windows). A window
+# is open at depth x the local level or more; a longer open run is closed
+# at its quietest window. Lower sensitivity: shallower dips stay open and
+# runs may be longer, so the jaw closes less often. The longest run is at
+# least 4, so a run that's too long has a window 2 from either end.
+JAW_SENSITIVITY_LEVELS: dict[int, tuple[float, int]] = {
+    1: (0.55, 12),
+    2: (0.60, 10),
+    3: (0.65, 8),
+    4: (0.70, 7),
+    5: (0.75, 6),
+    6: (0.78, 5),
+    7: (0.81, 5),
+    8: (0.84, 4),
+    9: (0.87, 4),
+    10: (0.90, 4),
+}
+MIN_JAW_SENSITIVITY = min(JAW_SENSITIVITY_LEVELS)
+MAX_JAW_SENSITIVITY = max(JAW_SENSITIVITY_LEVELS)
+DEFAULT_JAW_SENSITIVITY = 5
 
 
 def _windows(samples: Sequence[int], sample_rate: int) -> list[Sequence[int]]:
@@ -75,8 +94,9 @@ def _app_bits(windows: list[Sequence[int]]) -> list[bool]:
     return [peak > mean for peak in peaks]
 
 
-def _syllable_bits(windows: list[Sequence[int]]) -> list[bool]:
+def _syllable_bits(windows: list[Sequence[int]], sensitivity: int) -> list[bool]:
     """Open on syllables: near the local loudest level, above a floor."""
+    depth, max_open = JAW_SENSITIVITY_LEVELS[sensitivity]
     levels = [math.sqrt(math.sumprod(w, w) / len(w)) if w else 0.0 for w in windows]
     floor = JAW_SYLLABLE_FLOOR * max(levels)
     count = len(levels)
@@ -85,21 +105,22 @@ def _syllable_bits(windows: list[Sequence[int]]) -> list[bool]:
         nearby = levels[
             max(0, i - JAW_SYLLABLE_NEIGHBORS) : i + JAW_SYLLABLE_NEIGHBORS + 1
         ]
-        bits.append(level > floor and level >= JAW_SYLLABLE_DEPTH * max(nearby))
+        bits.append(level > floor and level >= depth * max(nearby))
     # Drop lone open windows: too short for the jaw to follow
     bits = [
         bit and ((i > 0 and bits[i - 1]) or (i + 1 < count and bits[i + 1]))
         for i, bit in enumerate(bits)
     ]
-    _split_long_runs(bits, levels)
+    _split_long_runs(bits, levels, max_open)
     return bits
 
 
-def _split_long_runs(bits: list[bool], levels: list[float]) -> None:
-    """Close open runs longer than JAW_SYLLABLE_MAX_OPEN at their quietest.
+def _split_long_runs(bits: list[bool], levels: list[float], max_open: int) -> None:
+    """Close open runs longer than max_open windows at their quietest.
 
-    The closed window is at least 2 windows from either end of the run, so
-    no lone open window is left behind. Repeats until no run is too long.
+    The closed window is at least 2 windows from either end of the run
+    (max_open is at least 4, so a run that's too long has one), so no lone
+    open window is left behind. Repeats until no run is too long.
     """
     i = 0
     while i < len(bits):
@@ -109,7 +130,7 @@ def _split_long_runs(bits: list[bool], levels: list[float]) -> None:
         end = i
         while end < len(bits) and bits[end]:
             end += 1
-        if end - i > JAW_SYLLABLE_MAX_OPEN:
+        if end - i > max_open:
             quietest = min(range(i + 2, end - 2), key=levels.__getitem__)
             bits[quietest] = False
             continue  # look at the same run again, now split
@@ -121,19 +142,30 @@ def jaw_bitmap_from_pcm(
     sample_rate: int,
     max_bytes: int = MAX_JAW_DATA_BYTES,
     style: str = JAW_STYLE_APP,
+    sensitivity: int = DEFAULT_JAW_SENSITIVITY,
 ) -> bytes:
     """Return the jaw bitmap for mono 16-bit PCM samples.
 
-    `style` is one of JAW_STYLES (see the module docstring). `max_bytes`
+    `style` is one of JAW_STYLES (see the module docstring); `sensitivity`
+    (a JAW_SENSITIVITY_LEVELS key) applies to "syllables" only. `max_bytes`
     caps the result (at most MAX_JAW_DATA_BYTES); the windows past it are
     dropped, but still count towards the averages, as in the app.
     """
     if style not in JAW_STYLES:
         raise ValueError(f"Unknown jaw style {style!r}, expected one of {JAW_STYLES}")
+    if sensitivity not in JAW_SENSITIVITY_LEVELS:
+        raise ValueError(
+            f"Jaw sensitivity must be {MIN_JAW_SENSITIVITY}-{MAX_JAW_SENSITIVITY}, "
+            f"got {sensitivity!r}"
+        )
     windows = _windows(samples, sample_rate)
     if not windows:
         return b""
-    bits = _app_bits(windows) if style == JAW_STYLE_APP else _syllable_bits(windows)
+    bits = (
+        _app_bits(windows)
+        if style == JAW_STYLE_APP
+        else _syllable_bits(windows, sensitivity)
+    )
 
     byte_count = min(len(bits) // 8, max_bytes, MAX_JAW_DATA_BYTES)
     bitmap = bytearray(byte_count)
@@ -164,6 +196,7 @@ def jaw_bitmap_from_file(
     path: str | Path,
     max_bytes: int = MAX_JAW_DATA_BYTES,
     style: str = JAW_STYLE_APP,
+    sensitivity: int = DEFAULT_JAW_SENSITIVITY,
 ) -> bytes:
     """Return the jaw bitmap for an audio file (blocking, needs ffmpeg).
 
@@ -171,4 +204,4 @@ def jaw_bitmap_from_file(
     that is what the device plays.
     """
     samples, rate = decode_pcm(path)
-    return jaw_bitmap_from_pcm(samples, rate, max_bytes, style)
+    return jaw_bitmap_from_pcm(samples, rate, max_bytes, style, sensitivity)

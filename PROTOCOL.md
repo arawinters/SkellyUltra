@@ -478,6 +478,7 @@ It keeps the app's windows and packing but, by default, picks the open windows d
 - **Lone open windows are dropped:** 60 ms is too short to read as a mouth movement.
 - **No open run is longer than 6 windows (360 ms):** a longer one is closed at its quietest window, so speech with no dip between words still gets a close. This matters because the jaw holds its last state rather than following the audio (see below).
 - On the 12 ft Skelly this made the jaw close between words on four test clips, which the user preferred to the app's rule.
+- **Sensitivity** (1–10, per file; 5 is the rule above) sets the depth and the longest open run together, from (0.55, 12 windows) at 1 to (0.90, 4 windows) at 10. Lower means fewer closes. The actions take it as `jaw_sensitivity`, the style as `jaw_style`. The device can't report a file's jaw data, so the integration remembers the settings it last sent per file (by cluster and name).
 
 **Tested on the 12 ft Skelly** (firmware v14, 2026-11-30, one clip of about 4 s, `merry-christmas.mp3`, cluster 402, uploaded earlier without CD):
 - **The jaw follows CD.** With CD, the mouth opened and closed with the words, much more than on a clip without CD (on the same device, at the same loudness). Without CD the jaw barely moves, however loud the clip.

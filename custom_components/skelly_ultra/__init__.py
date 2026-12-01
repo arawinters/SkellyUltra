@@ -17,6 +17,7 @@ from .coordinator import SkellyCoordinator
 from .data import SkellyConfigEntry, SkellyData, get_skelly_data, skelly_entries
 from .frontend import async_setup_frontend, async_update_panel
 from .helpers import DeviceLoggerAdapter, get_device_info, get_device_name
+from .jaw_clips import JawClips, async_remove_jaw_clips
 from .perform import PerformManager, async_remove_perform_history
 from .services import register_services, unregister_services
 from .settings_sync import async_remove_settings
@@ -174,12 +175,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: SkellyConfigEntry) -> bo
 
     perform_manager = PerformManager(hass, entry.entry_id)
     await perform_manager.async_load()
+    jaw_clips = JawClips(hass, entry.entry_id)
+    await jaw_clips.async_load()
 
     # Start initialization in background - don't block setup
     hass.async_create_task(_initialize_device())
 
     entry.runtime_data = SkellyData(
-        adapter=adapter, coordinator=coordinator, perform=perform_manager
+        adapter=adapter,
+        coordinator=coordinator,
+        perform=perform_manager,
+        jaw=jaw_clips,
     )
 
     _LOGGER.info("Skelly Ultra integration setup complete for entry %s", entry.entry_id)
@@ -259,4 +265,5 @@ async def _async_options_updated(hass: HomeAssistant, entry: ConfigEntry) -> Non
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Delete data stored for a removed config entry."""
     await async_remove_perform_history(hass, entry.entry_id)
+    await async_remove_jaw_clips(hass, entry.entry_id)
     await async_remove_settings(hass, entry.entry_id)
