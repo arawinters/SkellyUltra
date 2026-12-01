@@ -4,6 +4,7 @@ import shutil
 import subprocess
 
 import pytest
+import voluptuous as vol
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -16,6 +17,8 @@ from custom_components.skelly_ultra.const import (
 )
 from custom_components.skelly_ultra.skelly_ultra_pkg import commands
 from custom_components.skelly_ultra.skelly_ultra_pkg.jaw import (
+    JAW_STYLE_APP,
+    JAW_STYLE_SYLLABLES,
     jaw_bitmap_from_file,
     jaw_bitmap_from_pcm,
 )
@@ -107,6 +110,76 @@ def test_short_audio_has_no_bitmap():
     assert jaw_bitmap_from_pcm([], RATE) == b""
 
 
+def level(amplitude: int) -> list[int]:
+    """A 60 ms window at this level whose peak is clipped at full scale,
+    like speech through a limiter."""
+    if amplitude == 0:
+        return [0] * 60
+    return [32000] + [amplitude, -amplitude] * 29 + [amplitude]
+
+
+def test_syllables_close_in_the_dip_between_loud_syllables():
+    # silence, "I", a quieter dip, "know him", silence; every speech window
+    # peaks at full scale, so the app's rule keeps the jaw open throughout
+    samples = []
+    for amplitude in [0] * 4 + [20000] * 5 + [8000] * 3 + [20000] * 5 + [0] * 3:
+        samples += level(amplitude)
+    app = jaw_bitmap_from_pcm(samples, RATE, style=JAW_STYLE_APP)
+    syllables = jaw_bitmap_from_pcm(samples, RATE, style=JAW_STYLE_SYLLABLES)
+    assert app == bytes([0xF0, 0xFF])
+    # windows 4-8 open, 9-11 (the dip) shut, 12-15 open
+    assert syllables == bytes([0xF0, 0b11110001])
+
+
+def test_syllables_drop_lone_open_windows():
+    samples = []
+    for amplitude in [0] * 4 + [20000] + [0] * 3:
+        samples += level(amplitude)
+    assert jaw_bitmap_from_pcm(samples, RATE, style=JAW_STYLE_APP) == b"\x10"
+    assert jaw_bitmap_from_pcm(samples, RATE, style=JAW_STYLE_SYLLABLES) == b"\x00"
+    samples = []
+    for amplitude in [0] * 4 + [20000] * 2 + [0] * 2:
+        samples += level(amplitude)
+    assert jaw_bitmap_from_pcm(samples, RATE, style=JAW_STYLE_SYLLABLES) == b"\x30"
+
+
+def test_syllables_keep_quiet_windows_shut():
+    # Below a quarter of the clip's loudest level, windows stay shut even
+    # where nothing louder is near
+    quiet = [1000, -1000] * 30
+    samples = quiet * 2 + [0] * 60 * 4 + level(20000) * 2
+    bitmap = jaw_bitmap_from_pcm(samples, RATE, style=JAW_STYLE_SYLLABLES)
+    assert bitmap == bytes([0b11000000])
+
+
+def test_syllables_close_long_runs_at_the_quietest_window():
+    # 8 loud windows with no real dip (one is a little quieter): more than
+    # 6 open in a row, so the jaw closes at the quietest
+    samples = []
+    for amplitude in [0] * 2 + [20000] * 3 + [17000] + [20000] * 4 + [0] * 6:
+        samples += level(amplitude)
+    bitmap = jaw_bitmap_from_pcm(samples, RATE, style=JAW_STYLE_SYLLABLES)
+    # windows 2-4 open, 5 shut, 6-9 open
+    assert bitmap == bytes([0b11011100, 0b00000011])
+    # The app's rule keeps it open
+    assert jaw_bitmap_from_pcm(samples, RATE) == bytes([0b11111100, 0b00000011])
+
+
+def test_syllables_never_open_more_than_360_ms():
+    samples = []
+    for _ in range(40):  # a 2.4 s held note
+        samples += level(20000)
+    bitmap = jaw_bitmap_from_pcm(samples, RATE, style=JAW_STYLE_SYLLABLES)
+    bits = "".join(f"{byte:08b}"[::-1] for byte in bitmap)
+    assert "1" * 7 not in bits
+    assert "0" * 2 not in bits  # one window closed at a time
+
+
+def test_unknown_style():
+    with pytest.raises(ValueError, match="jaw style"):
+        jaw_bitmap_from_pcm(pcm(*[LOUD] * 8), RATE, style="wobble")
+
+
 def speech_like(path, *, seconds_on=1, seconds_off=1, rate=48000):
     """A tone, then silence, written by ffmpeg."""
     subprocess.run(
@@ -185,6 +258,11 @@ async def action(hass: HomeAssistant, service: str, response: bool = False, **da
     return result
 
 
+def mostly_open(bitmap: bytes) -> bool:
+    """A held tone: open but for a close every 360 ms or so."""
+    return sum(bin(byte).count("1") for byte in bitmap) >= len(bitmap) * 8 * 3 // 4
+
+
 def cd_writes(device) -> list[bytes]:
     return [w for w in device.writes if w[:2] == b"\xaa\xcd"]
 
@@ -195,7 +273,7 @@ async def test_upload_sends_jaw_data_for_the_new_file(
     await action(hass, "send_file", file_path=str(speech), target_filename="boo.mp3")
     new = device.file("boo.mp3")
     assert device.jaw_writes == [(new.cluster, new.jaw)]
-    assert new.jaw[:2] == b"\xff\xff" and new.jaw[3] == 0
+    assert mostly_open(new.jaw[:2]) and new.jaw[3] == 0
     # After the upload is confirmed, as the app does
     tags = [w[:2] for w in device.writes]
     assert tags.index(b"\xaa\xcd") > tags.index(b"\xaa\xc3")
@@ -254,7 +332,7 @@ async def test_failed_jaw_data_doesnt_fail_the_upload(
 ):
     from custom_components.skelly_ultra import uploads
 
-    def broken(path):
+    def broken(*args):
         raise RuntimeError("no decoder")
 
     monkeypatch.setattr(uploads, "jaw_bitmap_from_file", broken)
@@ -293,7 +371,7 @@ async def test_send_jaw_data_by_name(hass, setup_integration, device, speech):
     )
     assert result == {"filename": "hello.mp3", "cluster": hello.cluster, "bytes": 4}
     assert device.jaw_writes == [(hello.cluster, hello.jaw)]
-    assert hello.jaw[:2] == b"\xff\xff"
+    assert mostly_open(hello.jaw[:2]) and hello.jaw[3] == 0
 
 
 async def test_send_jaw_data_by_index_and_cluster(
@@ -317,6 +395,27 @@ async def test_send_jaw_data_by_index_and_cluster(
         cluster=laugh.cluster,
     )
     assert [c for c, _ in device.jaw_writes] == [laugh.cluster] * 2
+
+
+async def test_send_jaw_data_style(hass, setup_integration, device, speech):
+    hello = device.file("hello.mp3")
+    await action(
+        hass,
+        "send_jaw_data",
+        file_path=str(speech),
+        filename="hello.mp3",
+        jaw_style="app",
+    )
+    assert hello.jaw[:2] == b"\xff\xff" and hello.jaw[3] == 0
+    with pytest.raises(vol.Invalid):
+        await action(
+            hass,
+            "send_jaw_data",
+            file_path=str(speech),
+            filename="hello.mp3",
+            jaw_style="wobble",
+        )
+    assert len(device.jaw_writes) == 1
 
 
 async def test_send_jaw_data_unknown_file(hass, setup_integration, device, speech):

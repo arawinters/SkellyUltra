@@ -230,6 +230,16 @@ send_jaw_data:
           min: 0
           step: 1
           mode: box
+    jaw_style:
+      name: Jaw style
+      description: How to pick when the jaw opens. "syllables" (the default) opens on each syllable and closes between them, which works on loud, mastered clips. "app" is the phone app's rule, which on loud clips keeps the jaw open through whole phrases.
+      required: false
+      example: "syllables"
+      selector:
+        select:
+          options:
+            - "syllables"
+            - "app"
 
 edit_file:
   name: Edit file

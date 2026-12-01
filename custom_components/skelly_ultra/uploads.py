@@ -53,7 +53,11 @@ from .skelly_ultra_pkg.file_transfer import (
     FileTransferError,
     FileTransferManager,
 )
-from .skelly_ultra_pkg.jaw import MAX_JAW_DATA_BYTES, jaw_bitmap_from_file
+from .skelly_ultra_pkg.jaw import (
+    DEFAULT_JAW_STYLE,
+    MAX_JAW_DATA_BYTES,
+    jaw_bitmap_from_file,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -588,9 +592,13 @@ def jaw_data_supported(coordinator: Any) -> bool:
     return coordinator.has_capability(CAPABILITY_JAW_DATA)
 
 
-async def async_build_jaw_bitmap(hass: HomeAssistant, mp3_file: Path) -> bytes:
-    """Build the jaw bitmap for a converted MP3 (PROTOCOL.md section 13)."""
-    return await hass.async_add_executor_job(jaw_bitmap_from_file, mp3_file)
+async def async_build_jaw_bitmap(
+    hass: HomeAssistant, mp3_file: Path, style: str = DEFAULT_JAW_STYLE
+) -> bytes:
+    """Build the jaw bitmap for a converted MP3 (see skelly_ultra_pkg.jaw)."""
+    return await hass.async_add_executor_job(
+        jaw_bitmap_from_file, mp3_file, MAX_JAW_DATA_BYTES, style
+    )
 
 
 async def async_send_jaw_data(adapter: Any, cluster: int, bitmap: bytes) -> int:
@@ -680,8 +688,9 @@ async def async_resend_jaw_data(
 ) -> dict[str, Any]:
     """Build jaw data from an audio source and send it for a file on the device.
 
-    `data` has `file_path` (any source send_file takes) and the file, by
-    `filename` or by `file_index` and `cluster`. The audio is converted as
+    `data` has `file_path` (any source send_file takes), the file, by
+    `filename` or by `file_index` and `cluster`, and optionally
+    `jaw_style` (one of jaw.JAW_STYLES, default DEFAULT_JAW_STYLE). The audio is converted as
     an upload would convert it, so the bitmap matches what the device plays
     if the source is the clip that was uploaded. Returns the file's name,
     cluster and the number of bitmap bytes sent.
@@ -707,7 +716,9 @@ async def async_resend_jaw_data(
         processed_file = await async_convert_audio(
             hass, coordinator, local_file, temp_files
         )
-        bitmap = await async_build_jaw_bitmap(hass, processed_file)
+        bitmap = await async_build_jaw_bitmap(
+            hass, processed_file, data.get("jaw_style") or DEFAULT_JAW_STYLE
+        )
     finally:
         remove_temp_files(temp_files)
     if not bitmap:

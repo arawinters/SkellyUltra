@@ -243,6 +243,10 @@
         "cluster": {
           "name": "Cluster",
           "description": "The file's cluster. Must be used together with file_index. Mutually exclusive with filename."
+        },
+        "jaw_style": {
+          "name": "Jaw style",
+          "description": "How to pick when the jaw opens. 'syllables' (the default) opens on each syllable and closes between them, which works on loud, mastered clips. 'app' is the phone app's rule, which on loud clips keeps the jaw open through whole phrases."
         }
       }
     },
