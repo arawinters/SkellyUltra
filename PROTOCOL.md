@@ -472,9 +472,15 @@ A CD frame is written without response like any other command, so it must fit in
 
 **This integration** builds the bitmap the same way from the converted MP3 it uploads, decoded with ffmpeg, and sends CD after every upload on firmware with jaw data (Ultra Skelly v68+, 12 ft Skelly v14+, Lethal Lily v24+, Ultra Santa), never on v66. It skips CD when the clip is under 480 ms (no whole byte), and cuts the bitmap to what one write holds. The `send_jaw_data` action builds it from a given audio source and sends it for a file already on the device.
 
-CD addresses the file by cluster only, separately from the upload, so it may also work for a file uploaded earlier. *Unverified*: whether the device takes a second CD for a file that already has jaw data, and whether CD does anything in live mode (cluster 0).
+**Tested on the 12 ft Skelly** (firmware v14, 2026-11-30, one clip of about 4 s, `merry-christmas.mp3`, cluster 402, uploaded earlier without CD):
+- **The jaw follows CD.** With CD, the mouth opened and closed with the words, much more than on a clip without CD (on the same device, at the same loudness). Without CD the jaw barely moves, however loud the clip.
+- **CD works for a file uploaded earlier.** This clip got its first CD long after its upload, by cluster only.
+- **A new CD replaces the old one.** A third CD with a 1-byte bitmap (from a half-second "Boo") made the jaw follow those 8 windows, ignoring the speech after them.
+- **Past the end of the bitmap the jaw holds its last state.** With the 1-byte bitmap, whose last bit was 1, the jaw stayed open after the first half second and shut only when the clip ended; it didn't go back to following the audio. So a bitmap cut short (the 255-byte cap, or one write's worth) leaves the jaw open or shut for the rest of the clip.
+- **CD survives a power cycle.** After 19 s without power the clip still moved its mouth with the words.
+- Right after power-up (37 s after power came back, 30 s after the BLE reconnect) the device ignored a C6 play command: no BBC6, nothing played. A minute later it played normally.
 
-*Unverified on a device*: whether the jaw follows CD, whether it replaces audio-driven jaw movement, and whether CD survives a reboot.
+*Unverified*: whether CD does anything in live mode (cluster 0), and whether an overwrite keeps or clears a file's jaw data (the integration sends CD again after an overwrite either way).
 
 ## 14. Live mode (classic Bluetooth)
 
