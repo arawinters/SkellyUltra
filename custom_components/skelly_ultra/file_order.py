@@ -144,3 +144,99 @@ async def async_write_file_order(
     else:
         _LOGGER.info("Set file order to %s", requested)
     return file_order
+
+
+def enabled_files(
+    file_list: list[parser.FileInfoEvent], file_order: list[int]
+) -> list[parser.FileInfoEvent]:
+    """Return the files the play order enables, in play order.
+
+    A file listed twice keeps its first place only, and serials no file has
+    are skipped (the device can leave both behind, see PROTOCOL.md).
+    """
+    by_index = {f.file_index: f for f in file_list}
+    files: list[parser.FileInfoEvent] = []
+    seen: set[int] = set()
+    for file_index in file_order:
+        file_info = by_index.get(file_index)
+        if file_info is not None and file_index not in seen:
+            seen.add(file_index)
+            files.append(file_info)
+    return files
+
+
+def find_files_again(
+    file_list: list[parser.FileInfoEvent], files: list[parser.FileInfoEvent]
+) -> list[parser.FileInfoEvent]:
+    """Find `files` in a newer file list, where their serials may differ.
+
+    A delete renumbers the files after the deleted one, so a file is found
+    by its cluster (where it sits in flash) and name rather than its old
+    serial. If the cluster doesn't match, a name only one file has will do.
+    Files that can't be found are left out.
+    """
+    by_cluster = {(f.cluster, f.name): f for f in file_list}
+    name_counts: dict[str, int] = {}
+    for f in file_list:
+        name_counts[f.name] = name_counts.get(f.name, 0) + 1
+    by_name = {f.name: f for f in file_list if name_counts[f.name] == 1}
+
+    found: list[parser.FileInfoEvent] = []
+    for old in files:
+        new = by_cluster.get((old.cluster, old.name)) or by_name.get(old.name)
+        if new is None:
+            _LOGGER.warning(
+                "File '%s' (cluster %d) is no longer in the file list, so it "
+                "was left out of the play order",
+                old.name,
+                old.cluster,
+            )
+        elif new not in found:
+            found.append(new)
+    return found
+
+
+async def async_fix_file_order_after_delete(
+    adapter: Any,
+    coordinator: Any,
+    enabled_before: list[parser.FileInfoEvent],
+    deleted: parser.FileInfoEvent,
+) -> None:
+    """Put the play order right after a file was deleted.
+
+    The device moves the files after the deleted one down a serial, but
+    leaves the deleted file's entry in the play order with its old serial,
+    which now belongs to another file or to none. So the order is written
+    again as the files that were enabled before (`enabled_before`), minus
+    the deleted one, at their new serials.
+
+    The caller must hold coordinator.action_lock and have refreshed the file
+    list and order since the delete. Errors from the write are passed on.
+    """
+    remaining = [
+        f
+        for f in enabled_before
+        if (f.file_index, f.cluster) != (deleted.file_index, deleted.cluster)
+    ]
+    files = find_files_again(coordinator.file_list, remaining)
+    wanted = [f.file_index for f in files]
+    current = coordinator.data.get("file_order") if coordinator.data else None
+    if current == wanted:
+        return
+    if not files:
+        # The device refuses nothing here, but what an empty order does is
+        # untested, and set_file_order doesn't allow one either
+        _LOGGER.warning(
+            "No enabled files are left after deleting '%s'; the device "
+            "reports the play order %s",
+            deleted.name,
+            current,
+        )
+        return
+    _LOGGER.info(
+        "Device reports the play order %s after deleting '%s'; setting %s",
+        current,
+        deleted.name,
+        wanted,
+    )
+    await async_write_file_order(adapter, coordinator, files)

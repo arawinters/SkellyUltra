@@ -20,7 +20,11 @@ from homeassistant.helpers import config_validation as cv
 
 from .const import DOMAIN
 from .converse import SERVICE_CONVERSE, async_converse
-from .file_order import async_set_file_order
+from .file_order import (
+    async_fix_file_order_after_delete,
+    async_set_file_order,
+    enabled_files,
+)
 from .file_settings import (
     async_edit_file,
     async_load_file_list_for_change,
@@ -439,7 +443,9 @@ async def async_delete_file_service(hass: HomeAssistant, call: ServiceCall) -> N
     Like edit_file, it reads the file list first (so it fails while the
     device plays a file or if the list can't be read, rather than reporting
     "not found"), then deletes the file, waits for the device to confirm,
-    and reads the list again.
+    and reads the list again. Last it writes the play order again, since the
+    device renumbers the files after the deleted one and leaves the order
+    pointing at the old serials.
     """
     adapter, entry_id = get_adapter_from_service_call(hass, call, raise_on_error=True)
 
@@ -456,6 +462,11 @@ async def async_delete_file_service(hass: HomeAssistant, call: ServiceCall) -> N
         async with coordinator.action_lock:
             file_list = await async_load_file_list_for_change(adapter, coordinator)
             file_info = find_file(file_list, filename, file_index, cluster)
+            # Remember the enabled files, since the device renumbers files
+            # on delete and leaves the play order wrong (PROTOCOL.md section 12)
+            enabled_before = enabled_files(
+                file_list, (coordinator.data or {}).get("file_order") or []
+            )
             _LOGGER.info(
                 "Deleting file '%s' (index=%d, cluster=%d) for entry %s",
                 file_info.name,
@@ -475,6 +486,16 @@ async def async_delete_file_service(hass: HomeAssistant, call: ServiceCall) -> N
             _LOGGER.info("Deleted file '%s'", file_info.name)
 
             await coordinator.async_refresh_file_list(lock_held=True)
+            try:
+                await async_fix_file_order_after_delete(
+                    adapter, coordinator, enabled_before, file_info
+                )
+            except Exception as err:
+                _LOGGER.exception("Failed to put the play order right")
+                raise HomeAssistantError(
+                    f"Deleted '{file_info.name}', but the play order couldn't "
+                    f"be put right; check it and set it again: {err}"
+                ) from err
 
     except HomeAssistantError:
         raise

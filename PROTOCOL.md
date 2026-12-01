@@ -445,6 +445,9 @@ The play order is the list of serials the device plays in turn; BBD1 reports it.
 - **C6** plays or stops one file by serial. BBC6 reports playing (1/0) and the file's duration in seconds, and comes again when the file ends. **FC** pauses or resumes the device's own playback.
 - **Querying during playback:** while a file plays, a burst of queries (the capacity query in particular) can stop it. The integration holds off polling while a file plays.
 - **C7** deletes a file by serial and cluster. Afterwards the app writes the play order again without the deleted file.
+- **After a delete, the serials change.** Seen on the 12 ft Skelly: the files after the deleted one move down a serial (the file at 16 became 15, then 14 after a second delete). Whether every later file moves down by one, or only the last file moves into the gap, is *unknown*: there was only one later file. Clusters are flash locations and are assumed to stay put.
+- **The device doesn't take the deleted file out of the play order.** The entries of files that moved follow their files to the new serials, but the deleted file's entry keeps its old serial, which may now belong to another file or to none. From `[8, 16, 15, 14, …]`, deleting 15 and then 14 gave `[8, 14, 15, 14, …]`: 15 is a serial no file has, and 14 is listed twice. Since C9 carries the name, the device probably keeps each entry's name and matches it to the files again; an entry whose file is gone keeps its old serial.
+- This integration remembers the enabled files before a delete and afterwards writes them again, minus the deleted one, finding each by cluster and name rather than by its old serial.
 - **C8** formats the storage: every file goes, the default sounds included. The app lists it as a factory reset. Whether the default sounds come back is *unknown*, and they can't be downloaded from the device.
 
 ## 13. Jaw movement data (CD)
@@ -500,6 +503,7 @@ The app asks LAME for 16 kbps; LAME raises it to 32, the lowest bitrate MPEG-1 a
 | **Long file names** | A name over 33 characters, `.mp3` included, uploads with every reply OK, but the file never shows up in D0. |
 | **Overwriting** | Uploading a file under an existing name replaces it. The device resets that file's movement, eye and light settings to defaults. |
 | **New file and the play order** | Uploading a new file garbles the play order ([§11](#11-play-order)). |
+| **Delete and the play order** | Deleting a file renumbers the files after it and leaves the deleted file's serial in the play order ([§12](#12-playback-delete-and-format)). |
 | **Settings after power-up** | After a power-up the device may show a different look than it reports in BBE1, until the first light write. This integration's "HA controls settings" option sends the live settings on every connect for that reason. |
 | **Show mode** | With show (demo) mode on (BBE0 byte 20), the device plays its demo. The app doesn't upload then, and this integration asks for normal mode. Holding the device's button for about 10 s leaves show mode. |
 | **Stray file info** | A BBD0 can arrive outside a D0 listing, and a listing's total can change midway when files change. Clients should start a listing over when the total changes. |

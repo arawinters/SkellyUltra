@@ -101,8 +101,10 @@ class FakeSkellyDevice:
         self.eye_icon = 1
         self.lights = _lights()
         self.files: list[DeviceFile] = []
-        # Play order: device serials of the enabled files, in order
-        self.order: list[int] = []
+        # Play order: (serial, name) of the enabled files, in order. The
+        # device keeps each entry's name, which is how an entry follows its
+        # file when a delete renumbers the files (see _cmd_AAC7).
+        self._order: list[tuple[int, str]] = []
         self._pending_order: list[tuple[int, int]] = []
         self.playback: list[Playback] = []
         self.classic_bt_enabled = False
@@ -127,13 +129,26 @@ class FakeSkellyDevice:
         self.connect_count = 0
         self.reachable = True  # False: out of range, HA cannot see it
 
+    @property
+    def order(self) -> list[int]:
+        """The play order as BBD1 reports it: one serial per entry."""
+        return [serial for serial, _ in self._order]
+
+    @order.setter
+    def order(self, serials: list[int]) -> None:
+        names = {f.index: f.name for f in self.files}
+        self._order = [(s, names.get(s, "")) for s in serials]
+
     # ---- helpers for tests -------------------------------------------------
 
     def add_file(self, name: str, **kw) -> DeviceFile:
         index = max((f.index for f in self.files), default=0) + 1
-        f = DeviceFile(index=index, cluster=1000 + index * 10, name=name, **kw)
+        # Clusters are where files sit in flash, so they never repeat even
+        # after a delete renumbers the serials
+        cluster = max((f.cluster for f in self.files), default=1000) + 10
+        f = DeviceFile(index=index, cluster=cluster, name=name, **kw)
         self.files.append(f)
-        self.order.append(index)
+        self._order.append((index, name))
         return f
 
     def file(self, name: str) -> DeviceFile:
@@ -141,7 +156,8 @@ class FakeSkellyDevice:
 
     def file_names_in_order(self) -> list[str]:
         by_index = {f.index: f.name for f in self.files}
-        return [by_index[i] for i in self.order]
+        # An entry left behind by a delete can name a serial no file has
+        return [by_index.get(i, f"<no file {i}>") for i in self.order]
 
     def drop_connection(self, *, notify: bool = True) -> None:
         """Simulate the BLE link dropping (out of range, device reset).
@@ -418,7 +434,15 @@ class FakeSkellyDevice:
             self._notify(b"\xbb\xc7\x01")
             return
         self.files.remove(f)
-        self.order = [i for i in self.order if i != index]
+        # Like the real 12 ft Skelly: the files after the deleted one move
+        # down a serial, and each play order entry follows its file by name.
+        # The deleted file's entry stays behind with its old serial, which
+        # may now belong to another file or to none (PROTOCOL.md section 12).
+        for other in self.files:
+            if other.index > index:
+                other.index -= 1
+        serials = {other.name: other.index for other in self.files}
+        self._order = [(serials.get(name, s), name) for s, name in self._order]
         self._notify(b"\xbb\xc7\x00")
 
     # File transfer
