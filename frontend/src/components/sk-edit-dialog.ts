@@ -25,7 +25,7 @@ import type {
 	LightSettings,
 } from "../api/types";
 import { strings } from "../strings";
-import { sharedStyles } from "../styles";
+import { largeDialogWidth, sharedStyles } from "../styles";
 import {
 	defaultJaw,
 	jawLastSent,
@@ -88,7 +88,7 @@ export class SkEditDialog extends LitElement {
 		css`
 			dialog {
 				box-sizing: border-box;
-				width: min(560px, calc(100vw - 32px));
+				width: ${largeDialogWidth};
 				max-height: calc(100vh - 32px);
 				padding: 0;
 				border: none;
@@ -107,7 +107,8 @@ export class SkEditDialog extends LitElement {
 				background: rgba(0, 0, 0, 0.4);
 			}
 
-			@media (max-width: 600px) {
+			/* Full screen on phones, like HA's own dialogs */
+			@media (max-width: 450px), (max-height: 500px) {
 				dialog {
 					width: 100vw;
 					max-width: 100vw;
@@ -133,6 +134,26 @@ export class SkEditDialog extends LitElement {
 				flex: 1;
 				overflow: auto;
 				padding: 0 24px 8px;
+			}
+
+			/* Two columns when there's room: what moves and shows on the
+			   left, the lights and mouth movement on the right */
+			.columns {
+				display: grid;
+				grid-template-columns: minmax(0, 1fr);
+				column-gap: 32px;
+			}
+
+			@media (min-width: 900px) {
+				.columns {
+					grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+				}
+			}
+
+			/* Lines the lights up with the first heading on the left; on one
+			   column, spaces them from the light scenes */
+			.column + .column {
+				padding-top: 16px;
 			}
 
 			h3 {
@@ -505,9 +526,13 @@ export class SkEditDialog extends LitElement {
 						? html`<div class="notice warning" role="status">${this.readOnlyReason}</div>`
 						: nothing
 				}
+				<div class="columns">
+				<div class="column">
 				${this._renderMovements(profile, draft)}
 				${profile.eye_icons.length ? this._renderEyes(profile, draft) : nothing}
 				${draft.light_scene !== null ? this._renderScenes(draft) : nothing}
+				</div>
+				<div class="column">
 				${profile.lights.map((channel) => {
 					const light = draft.lights.find((l) => l.channel === channel.channel);
 					return light
@@ -521,6 +546,8 @@ export class SkEditDialog extends LitElement {
 						: nothing;
 				})}
 				${this.jaw?.supported ? this._renderJaw(this.jaw, current ?? editing, blocked) : nothing}
+				</div>
+				</div>
 				${
 					this._error
 						? html`<div class="notice error" role="alert">

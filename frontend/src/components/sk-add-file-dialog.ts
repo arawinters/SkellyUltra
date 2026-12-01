@@ -43,7 +43,7 @@ import type {
 } from "../api/types";
 import type { HomeAssistant } from "../ha-types";
 import { strings } from "../strings";
-import { sharedStyles } from "../styles";
+import { largeDialogWidth, sharedStyles } from "../styles";
 import { defaultJaw, jawStyles, renderJawFields } from "./jaw-fields";
 import type { MediaPickDetail } from "./sk-media-browser";
 import type { SkTtsForm, TtsChangeDetail } from "./sk-tts-form";
@@ -156,6 +156,20 @@ export class SkAddFileDialog extends LitElement {
 		sharedStyles,
 		jawStyles,
 		css`
+			/* The settings boxes side by side when there's room */
+			.settings {
+				display: grid;
+				grid-template-columns: minmax(0, 1fr);
+				column-gap: 16px;
+				align-items: start;
+			}
+
+			@media (min-width: 900px) {
+				.settings.two {
+					grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+				}
+			}
+
 			fieldset.jaw {
 				margin: 16px 0 0;
 				padding: 8px 12px 12px;
@@ -170,7 +184,7 @@ export class SkAddFileDialog extends LitElement {
 
 			dialog {
 				box-sizing: border-box;
-				width: min(560px, calc(100vw - 32px));
+				width: ${largeDialogWidth};
 				max-height: calc(100vh - 32px);
 				padding: 0;
 				border: none;
@@ -189,7 +203,8 @@ export class SkAddFileDialog extends LitElement {
 				background: rgba(0, 0, 0, 0.4);
 			}
 
-			@media (max-width: 600px) {
+			/* Full screen on phones, like HA's own dialogs */
+			@media (max-width: 450px), (max-height: 500px) {
 				dialog {
 					width: 100vw;
 					max-width: 100vw;
@@ -509,12 +524,14 @@ export class SkAddFileDialog extends LitElement {
 						? this._renderBatch(profile)
 						: this._renderName(profile)
 				}
-				${this._renderJaw()}
-				<sk-transfer-settings
-					.hass=${this.hass}
-					.settings=${this.transferSettings}
-					?disabled=${this._uploading}
-				></sk-transfer-settings>
+				<div class="settings ${this._sendJaw ? "two" : ""}">
+					${this._renderJaw()}
+					<sk-transfer-settings
+						.hass=${this.hass}
+						.settings=${this.transferSettings}
+						?disabled=${this._uploading}
+					></sk-transfer-settings>
+				</div>
 				${
 					this._error
 						? html`<p class="notice error" role="alert">${this._error}</p>`

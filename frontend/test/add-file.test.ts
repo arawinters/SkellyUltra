@@ -430,6 +430,17 @@ describe("add file dialog", () => {
 	it("has no mouth movement settings without jaw data", async () => {
 		const { el } = await showDialog();
 		expect(root$(el).querySelector("fieldset.jaw")).toBeNull();
+		// The transfer settings then have the row to themselves
+		expect(
+			root$(el).querySelector(".settings")?.classList.contains("two"),
+		).toBe(false);
+	});
+
+	it("puts the mouth movement and transfer settings in one row", async () => {
+		const { el } = await showDialog({ jaw: true });
+		const row = root$(el).querySelector(".settings.two") as HTMLElement;
+		expect(row.querySelector("fieldset.jaw")).not.toBeNull();
+		expect(row.querySelector("sk-transfer-settings")).not.toBeNull();
 	});
 
 	it("keeps a name the user typed", async () => {
