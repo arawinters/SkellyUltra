@@ -470,7 +470,14 @@ The app sends CD once after an upload, on scene firmware, for the new file's clu
 
 A CD frame is written without response like any other command, so it must fit in one write: `byteCount` + 8 ≤ MTU − 3. With an MTU of 247 that is 236 bytes (about 1 min 53 s).
 
-**This integration** builds the bitmap the same way from the converted MP3 it uploads, decoded with ffmpeg, and sends CD after every upload on firmware with jaw data (Ultra Skelly v68+, 12 ft Skelly v14+, Lethal Lily v24+, Ultra Santa), never on v66. It skips CD when the clip is under 480 ms (no whole byte), and cuts the bitmap to what one write holds. The `send_jaw_data` action builds it from a given audio source and sends it for a file already on the device.
+**This integration** builds the bitmap from the converted MP3 it uploads, decoded with ffmpeg, and sends CD after every upload on firmware with jaw data (Ultra Skelly v68+, 12 ft Skelly v14+, Lethal Lily v24+, Ultra Santa), never on v66. It skips CD when the clip is under 480 ms (no whole byte), and cuts the bitmap to what one write holds. The `send_jaw_data` action builds it from a given audio source and sends it for a file already on the device.
+
+It keeps the app's windows and packing but, by default, picks the open windows differently (the "syllables" style; `send_jaw_data` takes `jaw_style: app` for the app's rule):
+- **Why:** clips mastered loud go through a limiter, so nearly every speech window peaks at full scale. Under the app's rule the jaw then opens at the start of a phrase and stays open to its end ("I know him" was one 900 ms open).
+- **Open:** a window whose RMS level is at least 75% of the loudest level within 3 windows either side, and above 25% of the loudest level in the clip.
+- **Lone open windows are dropped:** 60 ms is too short to read as a mouth movement.
+- **No open run is longer than 6 windows (360 ms):** a longer one is closed at its quietest window, so speech with no dip between words still gets a close. This matters because the jaw holds its last state rather than following the audio (see below).
+- On the 12 ft Skelly this made the jaw close between words on four test clips, which the user preferred to the app's rule.
 
 **Tested on the 12 ft Skelly** (firmware v14, 2026-11-30, one clip of about 4 s, `merry-christmas.mp3`, cluster 402, uploaded earlier without CD):
 - **The jaw follows CD.** With CD, the mouth opened and closed with the words, much more than on a clip without CD (on the same device, at the same loudness). Without CD the jaw barely moves, however loud the clip.
