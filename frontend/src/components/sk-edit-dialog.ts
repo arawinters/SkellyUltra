@@ -17,9 +17,22 @@ import {
 	sameSettings,
 	toggleMovement,
 } from "../api/edit";
-import type { DeviceProfile, FileEntry, LightSettings } from "../api/types";
+import type {
+	DeviceProfile,
+	FileEntry,
+	JawInfo,
+	JawSettings,
+	LightSettings,
+} from "../api/types";
 import { strings } from "../strings";
 import { sharedStyles } from "../styles";
+import {
+	defaultJaw,
+	jawLastSent,
+	jawStyles,
+	renderJawFields,
+	sameJaw,
+} from "./jaw-fields";
 
 // Saves the changes; rejects with the error to show
 export type SaveHandler = (
@@ -27,17 +40,29 @@ export type SaveHandler = (
 	changes: FileChanges,
 ) => Promise<void>;
 
+// Sends a file's jaw data, built from its saved copy with these settings;
+// rejects with the error to show
+export type JawHandler = (file: FileEntry, jaw: JawSettings) => Promise<void>;
+
 // Edits a file's movement, eye icon and lights, in a native modal <dialog>.
 // open() starts editing a copy of the file. The panel keeps `file` set to the
 // file's current entry (null once it's gone), so the dialog can say when it
 // changed on the device meanwhile. Save calls `save` with only the changed
 // fields and closes once it resolves. Preview fires sk-preview (or
 // sk-preview-stop while `playing`).
+//
+// On firmware with jaw data (`jaw.supported`), a Mouth movement section
+// sets the file's jaw style and sensitivity. Apply calls `applyJaw` and
+// keeps the dialog open, to try a setting with Preview; Save also applies a
+// changed setting. Both need the file's saved copy (`saved_copy`).
 export class SkEditDialog extends LitElement {
 	@property({ attribute: false }) profile?: DeviceProfile;
 	// The file's current entry; null once it's no longer on the device
 	@property({ attribute: false }) file?: FileEntry | null;
 	@property({ attribute: false }) save?: SaveHandler;
+	// The Skelly's jaw data support; no Mouth movement section without it
+	@property({ attribute: false }) jaw?: JawInfo;
+	@property({ attribute: false }) applyJaw?: JawHandler;
 	// Why saving isn't possible right now (e.g. the Skelly is disconnected)
 	@property({ attribute: false }) readOnlyReason?: string;
 	// The file is (thought to be) playing
@@ -49,11 +74,17 @@ export class SkEditDialog extends LitElement {
 	@state() private _draft?: FileDraft;
 	@state() private _saving = false;
 	@state() private _error?: string;
+	// The jaw settings last sent (or the defaults), and the user's version
+	@state() private _jawBase?: JawSettings;
+	@state() private _jaw?: JawSettings;
+	@state() private _applying = false;
+	@state() private _jawError?: string;
 
 	@query("dialog") private _dialog?: HTMLDialogElement;
 
 	static styles = [
 		sharedStyles,
+		jawStyles,
 		css`
 			dialog {
 				box-sizing: border-box;
@@ -270,6 +301,38 @@ export class SkEditDialog extends LitElement {
 				color: var(--secondary-text-color);
 			}
 
+			.jaw-apply {
+				display: flex;
+				flex-wrap: wrap;
+				align-items: center;
+				gap: 8px;
+				margin-top: 8px;
+			}
+
+			.jaw-last {
+				flex: 1;
+				font-size: 12px;
+				color: var(--secondary-text-color);
+			}
+
+			button.apply {
+				font: inherit;
+				font-size: 14px;
+				font-weight: 500;
+				color: var(--primary-color);
+				background: transparent;
+				border: 1px solid var(--primary-color);
+				border-radius: 4px;
+				padding: 6px 12px;
+				cursor: pointer;
+			}
+
+			button.apply:disabled {
+				color: var(--disabled-text-color, #999);
+				border-color: var(--divider-color);
+				cursor: default;
+			}
+
 			footer {
 				display: flex;
 				flex-wrap: wrap;
@@ -322,10 +385,38 @@ export class SkEditDialog extends LitElement {
 		this._draft = draftOf(file);
 		this._saving = false;
 		this._error = undefined;
+		this._resetJaw(file);
 		await this.updateComplete;
 		if (this._dialog && !this._dialog.open) {
 			this._dialog.showModal();
 		}
+	}
+
+	// Starts the jaw settings at what HA last sent for the file, or the
+	// defaults
+	private _resetJaw(file: FileEntry) {
+		const jaw = file.jaw ?? (this.jaw ? defaultJaw(this.jaw) : undefined);
+		this._jawBase = jaw;
+		this._jaw = jaw;
+		this._applying = false;
+		this._jawError = undefined;
+	}
+
+	// The file's jaw settings were changed and can be sent
+	private get _jawPending(): boolean {
+		return (
+			this._jawUsable &&
+			this._jaw !== undefined &&
+			this._jawBase !== undefined &&
+			!sameJaw(this._jaw, this._jawBase)
+		);
+	}
+
+	// Jaw data can be sent for the file: the firmware takes it and there's a
+	// saved copy to build it from
+	private get _jawUsable(): boolean {
+		const file = this.file ?? this._editing;
+		return Boolean(this.jaw?.supported && file?.saved_copy && this.applyJaw);
 	}
 
 	get isOpen(): boolean {
@@ -347,6 +438,8 @@ export class SkEditDialog extends LitElement {
 		this._editing = undefined;
 		this._base = undefined;
 		this._draft = undefined;
+		this._jawBase = undefined;
+		this._jaw = undefined;
 		this.dispatchEvent(
 			new CustomEvent("sk-edit-closed", { bubbles: true, composed: true }),
 		);
@@ -427,6 +520,7 @@ export class SkEditDialog extends LitElement {
 							)
 						: nothing;
 				})}
+				${this.jaw?.supported ? this._renderJaw(this.jaw, current ?? editing, blocked) : nothing}
 				${
 					this._error
 						? html`<div class="notice error" role="alert">
@@ -455,14 +549,85 @@ export class SkEditDialog extends LitElement {
 				</button>
 				<button
 					class="save"
-					title=${blocked ?? (hasChanges(changes) ? strings.save : strings.editNothing)}
-					?disabled=${this._saving || blocked !== undefined || !hasChanges(changes)}
+					title=${blocked ?? (hasChanges(changes) || this._jawPending ? strings.save : strings.editNothing)}
+					?disabled=${
+						this._saving ||
+						this._applying ||
+						blocked !== undefined ||
+						!(hasChanges(changes) || this._jawPending)
+					}
 					@click=${this._save}
 				>
 					${this._saving ? strings.saving : strings.save}
 				</button>
 			</footer>
 		`;
+	}
+
+	private _renderJaw(
+		info: JawInfo,
+		file: FileEntry,
+		blocked: string | undefined,
+	) {
+		const jaw = this._jaw ?? file.jaw ?? defaultJaw(info);
+		const usable = this._jawUsable;
+		const off =
+			!usable || blocked !== undefined || this._saving || this._applying;
+		// Nothing new to send: the settings are what HA last sent
+		const unchanged = file.jaw !== null && sameJaw(jaw, file.jaw);
+		return html`
+			<h3 id="jaw">${strings.jawTitle}</h3>
+			${
+				file.saved_copy
+					? nothing
+					: html`<div class="notice warning" role="status">${strings.jawNoCopy}</div>`
+			}
+			${renderJawFields(info, jaw, off, (value) => {
+				this._jaw = value;
+				this._jawError = undefined;
+			})}
+			<div class="jaw-apply">
+				<span class="jaw-last">${jawLastSent(file.jaw)}</span>
+				<button
+					class="apply"
+					title=${blocked ?? strings.jawApplyTitle}
+					?disabled=${off || unchanged}
+					@click=${this._applyJaw}
+				>
+					${this._applying ? strings.jawApplying : strings.jawApply}
+				</button>
+			</div>
+			${
+				this._jawError
+					? html`<div class="notice error" role="alert">
+							${strings.jawFailed(this._jawError)}
+						</div>`
+					: nothing
+			}
+		`;
+	}
+
+	// Sends the jaw settings, keeping the dialog open
+	private async _applyJaw() {
+		const editing = this._editing;
+		const jaw = this._jaw;
+		if (!editing || !jaw || !this.applyJaw || this._applying) {
+			return;
+		}
+		this._applying = true;
+		this._jawError = undefined;
+		try {
+			await this.applyJaw(this.file ?? editing, jaw);
+			if (this._editing === editing) {
+				this._jawBase = jaw;
+			}
+		} catch (err) {
+			if (this._editing === editing) {
+				this._jawError = errorMessage(err);
+			}
+		} finally {
+			this._applying = false;
+		}
 	}
 
 	private _renderMovements(profile: DeviceProfile, draft: FileDraft) {
@@ -752,6 +917,7 @@ export class SkEditDialog extends LitElement {
 			this._base = draftOf(this.file);
 			this._draft = draftOf(this.file);
 			this._error = undefined;
+			this._resetJaw(this.file);
 		}
 	}
 
@@ -772,13 +938,19 @@ export class SkEditDialog extends LitElement {
 			return;
 		}
 		const changes = fileChanges(this._base, this._draft);
-		if (!hasChanges(changes)) {
+		const jaw = this._jawPending ? this._jaw : undefined;
+		if (!hasChanges(changes) && !jaw) {
 			return;
 		}
 		this._saving = true;
 		this._error = undefined;
 		try {
-			await this.save(editing, changes);
+			if (hasChanges(changes)) {
+				await this.save(editing, changes);
+			}
+			if (jaw && this.applyJaw) {
+				await this.applyJaw(this.file ?? editing, jaw);
+			}
 			// Still the same edit (not closed or reopened meanwhile)
 			if (this._editing === editing) {
 				this.close();

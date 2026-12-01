@@ -41,11 +41,6 @@ CAPABILITY_JAW_DATA = "jaw_data"
 LOCAL_MEDIA_DIR = "local"
 UPLOAD_FOLDER = DOMAIN
 
-# Coordinator data keys of the jaw settings (set in HA, not on the device):
-# the jaw style and sensitivity uploads and send_jaw_data use
-JAW_STYLE_KEY = "jaw_style"
-JAW_SENSITIVITY_KEY = "jaw_sensitivity"
-
 
 class MovementDef(TypedDict):
     part: str

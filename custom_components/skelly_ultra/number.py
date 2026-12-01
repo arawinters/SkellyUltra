@@ -4,14 +4,12 @@ from __future__ import annotations
 
 from functools import partial
 
-from homeassistant.components.number import NumberEntity, NumberMode
-from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfTime
+from homeassistant.components.number import NumberEntity
+from homeassistant.const import PERCENTAGE, UnitOfTime
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.device_registry import DeviceInfo
-from homeassistant.helpers.restore_state import RestoreEntity
 
-from .const import CAPABILITY_JAW_DATA, JAW_SENSITIVITY_KEY, JAW_STYLE_KEY
 from .coordinator import SkellyCoordinator
 from .data import SkellyConfigEntry
 from .entity import SkellyCoordinatorEntity
@@ -23,12 +21,6 @@ from .helpers import (
     ui_speed_to_device,
 )
 from .skelly_ultra_pkg.file_transfer import FileTransferManager
-from .skelly_ultra_pkg.jaw import (
-    DEFAULT_JAW_SENSITIVITY,
-    JAW_STYLE_APP,
-    MAX_JAW_SENSITIVITY,
-    MIN_JAW_SENSITIVITY,
-)
 
 
 async def async_setup_entry(
@@ -57,10 +49,6 @@ async def async_setup_entry(
 
     entities.append(SkellyChunkSizeNumber(coordinator, entry.entry_id, device_info))
     entities.append(SkellyChunkDelayNumber(coordinator, entry.entry_id, device_info))
-    if CAPABILITY_JAW_DATA in profile["capabilities"]:
-        entities.append(
-            SkellyJawSensitivityNumber(coordinator, entry.entry_id, device_info)
-        )
 
     async_add_entities(entities)
 
@@ -283,67 +271,3 @@ class SkellyChunkDelayNumber(SkellyOverrideValueNumber):
             data_key="chunk_delay_override",
             default=FileTransferManager.DEFAULT_CHUNK_DELAY_MS,
         )
-
-
-class SkellyJawSensitivityNumber(SkellyCoordinatorEntity, NumberEntity, RestoreEntity):
-    """How often the jaw closes with the "syllables" jaw style, 1-10.
-
-    A setting kept in HA (restored after a restart), not on the device.
-    Lower closes the jaw less often, higher more; 5 is the default. It has
-    no effect with the "app" style. Unavailable while the firmware doesn't
-    take jaw data.
-    """
-
-    _attr_icon = "mdi:tune-vertical"
-    _attr_entity_category = EntityCategory.CONFIG
-    _attr_mode = NumberMode.SLIDER
-    _attr_native_min_value = MIN_JAW_SENSITIVITY
-    _attr_native_max_value = MAX_JAW_SENSITIVITY
-    _attr_native_step = 1
-
-    def __init__(
-        self,
-        coordinator: SkellyCoordinator,
-        entry_id: str,
-        device_info: DeviceInfo | None,
-    ) -> None:
-        """Initialize the jaw sensitivity number entity."""
-        super().__init__(
-            coordinator, entry_id, device_info, "jaw_sensitivity", "Jaw Sensitivity"
-        )
-
-    async def async_added_to_hass(self) -> None:
-        """Restore the last set sensitivity."""
-        await super().async_added_to_hass()
-        last = await self.async_get_last_state()
-        if last is None:
-            return
-        try:
-            value = int(float(last.state))
-        except ValueError:
-            return
-        if MIN_JAW_SENSITIVITY <= value <= MAX_JAW_SENSITIVITY:
-            self.coordinator.async_update_data_optimistic(JAW_SENSITIVITY_KEY, value)
-
-    @property
-    def available(self) -> bool:
-        """Available while the firmware takes jaw data."""
-        return super().available and self.coordinator.has_capability(
-            CAPABILITY_JAW_DATA
-        )
-
-    @property
-    def native_value(self) -> int:
-        """Return the sensitivity, or the default."""
-        value = self.coordinator_data.get(JAW_SENSITIVITY_KEY)
-        return value if isinstance(value, int) else DEFAULT_JAW_SENSITIVITY
-
-    @property
-    def extra_state_attributes(self) -> dict[str, bool]:
-        """Say whether the sensitivity applies to the chosen jaw style."""
-        return {"applies": self.coordinator_data.get(JAW_STYLE_KEY) != JAW_STYLE_APP}
-
-    async def async_set_native_value(self, value: float) -> None:
-        """Set the sensitivity for the next uploads and jaw data sends."""
-        self.coordinator.async_update_data_optimistic(JAW_SENSITIVITY_KEY, int(value))
-        self.async_write_ha_state()

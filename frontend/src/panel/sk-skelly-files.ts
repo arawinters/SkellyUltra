@@ -9,6 +9,7 @@ import {
 	playFile,
 	sendFile,
 	sendFileFromTts,
+	sendJawData,
 	setFileOrder,
 	stopFile,
 } from "../api/actions";
@@ -50,7 +51,11 @@ import {
 	uploadFailure,
 } from "../components/sk-add-file-dialog";
 import type { SkConfirm } from "../components/sk-confirm";
-import type { SaveHandler, SkEditDialog } from "../components/sk-edit-dialog";
+import type {
+	JawHandler,
+	SaveHandler,
+	SkEditDialog,
+} from "../components/sk-edit-dialog";
 import type {
 	DragEventDetail,
 	FileEventDetail,
@@ -469,6 +474,8 @@ export class SkSkellyFiles extends LitElement {
 				.profile=${payload?.device_profile}
 				.file=${this._editedFile(payload)}
 				.save=${this._saveEdit}
+				.jaw=${payload?.jaw}
+				.applyJaw=${this._applyJaw}
 				.readOnlyReason=${this._editBlockedReason(live, payload)}
 				?playing=${
 					payload !== undefined &&
@@ -490,6 +497,7 @@ export class SkSkellyFiles extends LitElement {
 				.sendBatch=${this._sendBatch}
 				.freeKb=${payload?.capacity.free_kb ?? null}
 				.transferSettings=${payload?.transfer_settings}
+				.jaw=${payload?.jaw}
 			></sk-add-file-dialog>
 			<sk-confirm></sk-confirm>
 		`;
@@ -835,6 +843,37 @@ export class SkSkellyFiles extends LitElement {
 		this._toast(strings.saved(file.name));
 	};
 
+	// Sends a file's jaw data from the edit dialog, rebuilt from its saved
+	// copy. The device can't take it while it plays a file, so a file we
+	// started is stopped first.
+	private readonly _applyJaw: JawHandler = async (file, jaw) => {
+		const hass = this.hass;
+		const target = this._actionTarget;
+		const entryId = this._payload?.entry_id;
+		if (!hass || !target || !entryId) {
+			throw new Error(strings.editWaiting);
+		}
+		const playing = this._playback.playing;
+		if (playing?.entry_id === entryId) {
+			try {
+				await stopFile(hass, target, playing.file_index);
+			} catch {
+				// Sending says why, if the device is still busy
+			}
+			this._playback.drop(playing);
+		}
+		const current =
+			this._payload?.files.find((f) => f.name === file.name) ?? file;
+		const key = busyKey(entryId, current.file_index);
+		this._setBusy(key, true);
+		try {
+			await sendJawData(hass, target, file.name, jaw);
+		} finally {
+			this._setBusy(key, false);
+		}
+		this._toast(strings.jawApplied(file.name));
+	};
+
 	private async _onDelete(ev: CustomEvent<FileEventDetail>) {
 		const { file } = ev.detail;
 		const confirm = this.renderRoot.querySelector<SkConfirm>("sk-confirm");
@@ -977,11 +1016,13 @@ export class SkSkellyFiles extends LitElement {
 		let sent: Awaited<ReturnType<typeof sendFile>>;
 		try {
 			sent = request.speech
-				? await sendFileFromTts(hass, target, {
-						...request.speech,
-						target_filename: filename,
-					})
-				: await sendFile(hass, target, request.filePath, filename);
+				? await sendFileFromTts(
+						hass,
+						target,
+						{ ...request.speech, target_filename: filename },
+						request.jaw,
+					)
+				: await sendFile(hass, target, request.filePath, filename, request.jaw);
 		} catch (err) {
 			this._toast(strings.sendFailed(filename, errorMessage(err)));
 			return;
@@ -1010,7 +1051,7 @@ export class SkSkellyFiles extends LitElement {
 	// Queues the files picked in the add dialog and sends them one after
 	// another. The queue is kept outside this element, so it goes on while
 	// the panel is away.
-	private readonly _sendBatch: BatchSendHandler = (files) => {
+	private readonly _sendBatch: BatchSendHandler = (files, jaw) => {
 		const hass = this.hass;
 		const target = this._actionTarget;
 		const entryId = this._payload?.entry_id;
@@ -1031,7 +1072,8 @@ export class SkSkellyFiles extends LitElement {
 					throw signal.aborted ? err : new Error(uploadFailure(err));
 				}
 			},
-			send: (filePath, filename) => sendFile(hass, target, filePath, filename),
+			send: (filePath, filename) =>
+				sendFile(hass, target, filePath, filename, jaw),
 			files: () => listFiles(hass, target),
 			writeOrder: async (order) => {
 				// The device can't change the order while it plays a file, so a

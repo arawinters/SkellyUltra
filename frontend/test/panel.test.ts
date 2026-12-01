@@ -1189,6 +1189,105 @@ describe("panel", () => {
 			expect(messages).toContain("Saved hello.mp3");
 		});
 
+		describe("mouth movement", () => {
+			const slider = (panel: Panel) =>
+				ed(panel).querySelector("input.jaw-sensitivity") as HTMLInputElement;
+			const slide = async (panel: Panel, value: number) => {
+				slider(panel).value = String(value);
+				slider(panel).dispatchEvent(new Event("input"));
+				await flush(panel);
+			};
+
+			it("applies a setting without closing the dialog", async () => {
+				const messages = toasts();
+				const { hass } = fakeHass(one);
+				const panel = await showPanel(hass);
+				await openEditor(panel);
+				expect(ed(panel).querySelector("#jaw")?.textContent).toBe(
+					"Mouth movement",
+				);
+				expect(ed(panel).textContent).toContain(
+					"Last sent from Home Assistant: Syllables, 5",
+				);
+				// Nothing new to send yet
+				expect(edButton(panel, "button.apply").disabled).toBe(true);
+
+				await slide(panel, 3);
+				expect(edButton(panel, "button.apply").disabled).toBe(false);
+				edButton(panel, "button.apply").click();
+				await flush(panel);
+				expect(hass.callService).toHaveBeenLastCalledWith(
+					"skelly_ultra",
+					"send_jaw_data",
+					{
+						device_id: DEVICE_ID,
+						filename: "hello.mp3",
+						jaw_style: "syllables",
+						jaw_sensitivity: 3,
+					},
+					undefined,
+					false,
+					false,
+				);
+				expect(edDialog(panel).open).toBe(true);
+				expect(messages).toContain("Sent the mouth movement for hello.mp3");
+			});
+
+			it("is sent by Save too", async () => {
+				const { hass } = fakeHass(one);
+				const panel = await showPanel(hass);
+				await openEditor(panel);
+				expect(edButton(panel, "button.save").disabled).toBe(true);
+				await slide(panel, 8);
+				expect(edButton(panel, "button.save").disabled).toBe(false);
+				edButton(panel, "button.save").click();
+				await flush(panel);
+				expect(hass.callService).toHaveBeenLastCalledWith(
+					"skelly_ultra",
+					"send_jaw_data",
+					expect.objectContaining({ jaw_sensitivity: 8 }),
+					undefined,
+					false,
+					false,
+				);
+				expect(hass.callService).not.toHaveBeenCalledWith(
+					"skelly_ultra",
+					"edit_file",
+					expect.anything(),
+					undefined,
+					false,
+					false,
+				);
+				expect(edDialog(panel).open).toBe(false);
+			});
+
+			it("can't be changed without a saved copy", async () => {
+				const { hass } = fakeHass(one);
+				const panel = await showPanel(hass);
+				await openEditor(panel, 2); // laugh.mp3: no copy, nothing sent yet
+				expect(ed(panel).textContent).toContain("There's no saved copy");
+				expect(ed(panel).textContent).toContain(
+					"Home Assistant hasn't sent mouth movement for this file yet.",
+				);
+				expect(slider(panel).disabled).toBe(true);
+				expect(edButton(panel, "button.apply").disabled).toBe(true);
+			});
+
+			it("shows why sending failed and stays open", async () => {
+				const { hass } = fakeHass(one);
+				const panel = await showPanel(hass);
+				await openEditor(panel);
+				await slide(panel, 2);
+				hass.callService.mockRejectedValueOnce({ message: "Not connected" });
+				edButton(panel, "button.apply").click();
+				await flush(panel);
+				expect(ed(panel).textContent).toContain(
+					"Couldn't send the mouth movement: Not connected",
+				);
+				expect(edDialog(panel).open).toBe(true);
+			});
+		});
+
 		it("labels which way the effect speed goes", async () => {
 			const { hass } = fakeHass(one);
 			const panel = await showPanel(hass);
@@ -2077,6 +2176,8 @@ describe("panel", () => {
 					device_id: DEVICE_ID,
 					file_path: "https://x.org/Scream.mp3",
 					target_filename: "Scream.mp3",
+					jaw_style: "syllables",
+					jaw_sensitivity: 5,
 				},
 				undefined,
 				false,

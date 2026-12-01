@@ -23,6 +23,28 @@ export interface FileEntry {
 	eye_icon: number | null; // 1-based; null on profiles without eye icons
 	lights: LightSettings[];
 	light_scene: number | null; // LIGHT_SCENES index; null without scene firmware
+	// The jaw settings HA last sent for the file; null if it sent none (the
+	// device can't report a file's jaw data)
+	jaw: JawSettings | null;
+	// There's a copy in HA's upload folder to rebuild the jaw data from
+	saved_copy: boolean;
+}
+
+// How a file's jaw data is built: send_file, send_file_from_tts and
+// send_jaw_data take these as jaw_style and jaw_sensitivity
+export interface JawSettings {
+	style: string; // one of JawInfo.styles
+	sensitivity: number; // JawInfo.min_sensitivity-max_sensitivity
+}
+
+// The Skelly's jaw data support and the settings' range and defaults
+export interface JawInfo {
+	supported: boolean; // the firmware takes jaw data
+	styles: string[];
+	default_style: string;
+	min_sensitivity: number;
+	max_sensitivity: number;
+	default_sensitivity: number;
 }
 
 export interface MovementInfo {
@@ -95,6 +117,7 @@ export interface FilesPayload {
 	};
 	file_order: number[]; // file indices of the enabled files, in play order
 	files: FileEntry[];
+	jaw: JawInfo;
 	transfer: TransferState;
 	transfer_settings: TransferSettings;
 	// The live mode entities (null: not in the entity registry). The switch

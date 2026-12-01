@@ -90,7 +90,12 @@
 					"color_cycle": true
 				}
 			],
-			"light_scene": 0
+			"light_scene": 0,
+			"jaw": {
+				"style": "syllables",
+				"sensitivity": 5
+			},
+			"saved_copy": true
 		},
 		{
 			"name": "laugh.mp3",
@@ -118,9 +123,19 @@
 					"color_cycle": false
 				}
 			],
-			"light_scene": 0
+			"light_scene": 0,
+			"jaw": null,
+			"saved_copy": false
 		}
 	],
+	"jaw": {
+		"supported": true,
+		"styles": ["app", "syllables"],
+		"default_style": "syllables",
+		"min_sensitivity": 1,
+		"max_sensitivity": 10,
+		"default_sensitivity": 5
+	},
 	"transfer": {
 		"status": "uploading",
 		"in_progress": true,

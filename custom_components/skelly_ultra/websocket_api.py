@@ -29,6 +29,7 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from .const import (
+    CAPABILITY_JAW_DATA,
     CONF_DEVICE_TYPE,
     DEVICE_TYPE_SKELLY,
     DOMAIN,
@@ -49,6 +50,13 @@ from .select import BITRATE_OPTIONS
 from .sensor import idle_transfer_state
 from .skelly_ultra_pkg.audio_processor import AudioProcessor
 from .skelly_ultra_pkg.file_transfer import FileTransferManager
+from .skelly_ultra_pkg.jaw import (
+    DEFAULT_JAW_SENSITIVITY,
+    DEFAULT_JAW_STYLE,
+    JAW_STYLES,
+    MAX_JAW_SENSITIVITY,
+    MIN_JAW_SENSITIVITY,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -237,7 +245,9 @@ def _profile_payload(
     }
 
 
-def _file_payload(profile: dict, file_info: Any, enabled: bool) -> dict[str, Any]:
+def _file_payload(
+    profile: dict, file_info: Any, enabled: bool, jaw_clips: Any
+) -> dict[str, Any]:
     """Return one file's entry, in the units edit_file takes."""
     lights = []
     for light_def in profile["lights"]:
@@ -266,6 +276,17 @@ def _file_payload(profile: dict, file_info: Any, enabled: bool) -> dict[str, Any
         "lights": lights,
         # LightScene value; None when the firmware has no scenes
         "light_scene": int(file_info.scene) if file_info.scene is not None else None,
+        # The jaw style and sensitivity HA last sent for the file, or None
+        # (the device can't report its jaw data)
+        "jaw": (
+            jaw_clips.settings(file_info.cluster, file_info.name)
+            if jaw_clips is not None
+            else None
+        ),
+        # Whether there's a copy in the upload folder to rebuild jaw data from
+        "saved_copy": (
+            jaw_clips is not None and jaw_clips.copy_of(file_info.name) is not None
+        ),
     }
 
 
@@ -431,9 +452,20 @@ def build_files_payload(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, An
         },
         "file_order": file_order,
         "files": [
-            _file_payload(profile, f, f.file_index in enabled)
+            _file_payload(profile, f, f.file_index in enabled, skelly.jaw)
             for f in coordinator.file_list
         ],
+        # Jaw data: whether the firmware takes it, and the settings it's
+        # built with (send_file, send_file_from_tts and send_jaw_data take
+        # jaw_style and jaw_sensitivity)
+        "jaw": {
+            "supported": coordinator.has_capability(CAPABILITY_JAW_DATA),
+            "styles": list(JAW_STYLES),
+            "default_style": DEFAULT_JAW_STYLE,
+            "min_sensitivity": MIN_JAW_SENSITIVITY,
+            "max_sensitivity": MAX_JAW_SENSITIVITY,
+            "default_sensitivity": DEFAULT_JAW_SENSITIVITY,
+        },
         "transfer": (
             transfer_sensor.transfer_state
             if transfer_sensor is not None
@@ -475,6 +507,8 @@ async def ws_list_files(
     if entry is None:
         _send_not_found(hass, connection, msg)
         return
+    if (jaw_clips := skelly_data(hass, entry.entry_id).jaw) is not None:
+        await jaw_clips.async_refresh_copies(notify=False)
     if msg["refresh"]:
         coordinator = skelly_data(hass, entry.entry_id).coordinator
         await coordinator.async_refresh_file_list()
@@ -510,9 +544,14 @@ def ws_subscribe_files(
         _send_not_found(hass, connection, msg)
         return
     entry_id = entry.entry_id
-    coordinator = skelly_data(hass, entry_id).coordinator
+    skelly = skelly_data(hass, entry_id)
+    coordinator = skelly.coordinator
     last_sent: dict[str, Any] | None = None
     unsubscribed = False
+    if skelly.jaw is not None:
+        # Files may have been saved to the upload folder meanwhile; a change
+        # sends the payload again
+        hass.async_create_task(skelly.jaw.async_refresh_copies())
 
     @callback
     def send_if_changed() -> None:

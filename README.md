@@ -288,6 +288,7 @@ For each device the panel shows its connection status, free space and files, wit
 
 - ▶️ **Play** a file on the device, and stop it again
 - ✏️ **Edit** a file: which parts move, the eye icon, and each light's color, brightness, effect and color cycle. **Preview** plays the file with its saved settings.
+- 👄 **Mouth movement** (firmware with jaw data: Ultra Skelly v68+, 12ft Skelly v14+, Lethal Lily v24+, Ultra Santa): in **Add a file** and **Edit**, pick how the mouth follows the speech. **Syllables** (the default) opens it on each syllable and closes it between them; **Closes** (1–10, default 5) sets how often, from less to more. **App (peaks)** is the phone app's rule, which on loud clips holds the mouth open through whole phrases. In **Edit**, **Apply** sends a new setting right away and keeps the dialog open, so you can try it with **Preview**. That works for files with a copy in My media › skelly_ultra, which every file added through this panel has. Home Assistant remembers the setting it last sent for each file.
 - ☑️ **Choose which files play, and in what order**: tick a file to add it to the play order, and drag the handle to move it
 - ➕ **Add a file** from your computer (**Upload**, administrators only), from Home Assistant's **Media library**, from a **URL**, or record it with any **Text to speech** engine. Uploaded files are kept in Media › My media › skelly_ultra, so you can send them again later.
 - 📚 **Add several files at once**: pick or drop several audio files on **Upload**. Each gets a name from its filename, which you can change, and the whole batch is checked against the device's 30-file limit and free space before anything is sent. The files are then sent one after another, with each file's status, **Retry** for any that failed, and **Cancel the rest**. Afterwards the files that played before keep their order, and the new files follow in the order you picked them. Keep the browser tab open until the batch is done; other pages of Home Assistant are fine.
@@ -384,11 +385,6 @@ The integration creates different entities depending on which device type you co
 - **Switches**: Connected (master on/off), Live Mode, Override Chunk Size, Override Chunk Delay, Override Bitrate
 - **Numbers**: Volume, Override Chunk Size Value, Override Chunk Delay Value (pause between upload chunks, 100 ms by default like the phone app)
 - **Buttons**: Trigger Movement, Push Settings to Skelly (see below), Clear Perform History
-- **Jaw settings** (devices with jaw data: Ultra Skelly v68+, 12ft Skelly v14+, Lethal Lily v24+, Ultra Santa; unavailable on older firmware):
-  - **Jaw Style** select: Syllables (default) closes the jaw between syllables; App is the phone app's rule, which on loud clips holds the jaw open through whole phrases
-  - **Jaw Sensitivity** number (1–10, default 5): with Syllables, how often the jaw closes; lower means fewer closes
-  - **Resend Jaw Data** button: rebuilds jaw data with the current settings for every file that has a copy in My media → skelly_ultra (where the panel saves what it uploads) and sends it. Files without a copy are skipped and listed in the log
-  - Uploads and `send_jaw_data` use these settings; both settings are kept across restarts
 
 **Note about entity IDs**: Entity IDs are generated based on:
 

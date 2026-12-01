@@ -132,6 +132,35 @@ export const strings = {
 	] as const,
 	editSceneHint:
 		"The scene's colors replace the light's color. The effect sets how they change: Static switches, Strobe flashes, Pulse fades.",
+	// Jaw data: when the mouth opens while a file plays
+	jawTitle: "Mouth movement",
+	jawStyle: "Style",
+	jawStyleNames: {
+		syllables: "Syllables",
+		app: "App (peaks)",
+	} as Record<string, string>,
+	jawSensitivity: "Closes",
+	jawFewer: "Less",
+	jawMore: "More",
+	jawSensitivityTitle: (value: number) => `Sensitivity ${value}`,
+	jawSyllablesHint:
+		"Opens on each syllable and closes between them. Less keeps the mouth open through short dips; more closes it more often.",
+	jawAppHint:
+		"The phone app's rule: on loud clips the mouth stays open through whole phrases.",
+	jawApply: "Apply",
+	jawApplying: "Applying…",
+	jawApplyTitle:
+		"Rebuild this file's mouth movement from its saved copy and send it to the Skelly",
+	jawApplied: (name: string) => `Sent the mouth movement for ${name}`,
+	jawLast: (style: string, sensitivity: number) =>
+		`Last sent from Home Assistant: ${style}, ${sensitivity}`,
+	jawLastApp: "Last sent from Home Assistant: App (peaks)",
+	jawNone: "Home Assistant hasn't sent mouth movement for this file yet.",
+	jawNoCopy:
+		"There's no saved copy of this file in My media → skelly_ultra, so its mouth movement can't be rebuilt. Upload it again from this panel to change it.",
+	jawUnsupported: "This Skelly's firmware doesn't take mouth movement data.",
+	jawFailed: (message: string) =>
+		`Couldn't send the mouth movement: ${message}`,
 	editPreview: "Preview",
 	editPreviewTitle: "Play the file with its saved settings",
 	editNothing: "Nothing changed yet",

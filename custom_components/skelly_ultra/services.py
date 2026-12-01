@@ -76,6 +76,15 @@ def get_adapter_from_service_call(
     return skelly_data(hass, entry_id).adapter, entry_id
 
 
+# Optional jaw settings of the actions that send jaw data
+JAW_FIELDS = {
+    vol.Optional("jaw_style"): vol.In(JAW_STYLES),
+    vol.Optional("jaw_sensitivity"): vol.All(
+        vol.Coerce(int),
+        vol.Range(min=MIN_JAW_SENSITIVITY, max=MAX_JAW_SENSITIVITY),
+    ),
+}
+
 # Service schemas
 SERVICE_ENABLE_CLASSIC_BT = vol.Schema(
     {
@@ -105,6 +114,7 @@ SERVICE_SEND_FILE = vol.Schema(
         vol.Optional("entity_id"): cv.entity_id,
         vol.Required("file_path"): cv.string,
         vol.Required("target_filename"): cv.string,
+        **JAW_FIELDS,
     }
 )
 
@@ -117,6 +127,7 @@ SERVICE_SEND_FILE_FROM_TTS = vol.Schema(
         vol.Optional("target_filename"): vol.Any(None, cv.string),
         vol.Optional("language"): vol.Any(None, cv.string),
         vol.Optional("tts_options"): vol.Any(None, dict),
+        **JAW_FIELDS,
     }
 )
 
@@ -176,15 +187,11 @@ SERVICE_SEND_JAW_DATA = vol.Schema(
         {
             vol.Optional("device_id"): cv.string,
             vol.Optional("entity_id"): cv.entity_id,
-            vol.Required("file_path"): cv.string,
+            vol.Optional("file_path"): cv.string,
             vol.Optional("filename"): cv.string,
             vol.Optional("file_index"): vol.All(vol.Coerce(int), vol.Range(min=0)),
             vol.Optional("cluster"): vol.All(vol.Coerce(int), vol.Range(min=0)),
-            vol.Optional("jaw_style"): vol.In(JAW_STYLES),
-            vol.Optional("jaw_sensitivity"): vol.All(
-                vol.Coerce(int),
-                vol.Range(min=MIN_JAW_SENSITIVITY, max=MAX_JAW_SENSITIVITY),
-            ),
+            **JAW_FIELDS,
         },
         cv.has_at_least_one_key("filename", "file_index"),
     )
@@ -348,7 +355,13 @@ async def async_send_file_service(
             raise transfer_failed(hass, entry_id, exc) from exc
 
         filename = await async_upload_audio(
-            hass, adapter, entry_id, local_file, target_filename
+            hass,
+            adapter,
+            entry_id,
+            local_file,
+            target_filename,
+            jaw_style=call.data.get("jaw_style"),
+            jaw_sensitivity=call.data.get("jaw_sensitivity"),
         )
     finally:
         remove_temp_files(temp_files)
@@ -384,6 +397,8 @@ async def async_send_file_from_tts_service(
         target_filename=call.data.get("target_filename") or None,
         language=call.data.get("language") or None,
         options=call.data.get("tts_options") or None,
+        jaw_style=call.data.get("jaw_style"),
+        jaw_sensitivity=call.data.get("jaw_sensitivity"),
     )
     return (
         _uploaded_file_response(hass, entry_id, filename)
@@ -505,6 +520,9 @@ async def async_delete_file_service(hass: HomeAssistant, call: ServiceCall) -> N
                     f"{file_info.file_index}"
                 )
             _LOGGER.info("Deleted file '%s'", file_info.name)
+            jaw_clips = skelly_data(hass, entry_id).jaw
+            if jaw_clips is not None:
+                await jaw_clips.async_forget(file_info.cluster, file_info.name)
 
             await coordinator.async_refresh_file_list(lock_held=True)
             try:
@@ -539,8 +557,9 @@ async def async_send_jaw_data_service(
     """Send jaw movement data (CD) for a file already on the device.
 
     The bitmap is built from `file_path` (any source send_file takes),
-    normally the clip that was uploaded. The file is given by filename, or
-    by file_index and cluster. Only on firmware that takes jaw data.
+    normally the clip that was uploaded, or without it from the file's
+    saved copy in the upload folder. The file is given by filename, or by
+    file_index and cluster. Only on firmware that takes jaw data.
 
     The service accepts either `device_id` or `entity_id`. If neither is
     provided and there is exactly one configured entry for this

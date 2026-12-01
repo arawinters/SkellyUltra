@@ -2,7 +2,7 @@
 // actions, so the UI and automations share one path.
 
 import type { HomeAssistant } from "../ha-types";
-import type { LightSettings } from "./types";
+import type { JawSettings, LightSettings } from "./types";
 
 const DOMAIN = "skelly_ultra";
 
@@ -34,6 +34,10 @@ export interface TtsRequest {
 	language?: string;
 	tts_options?: Record<string, unknown>;
 }
+
+// The jaw fields of the actions that send jaw data
+const jawFields = (jaw?: JawSettings) =>
+	jaw ? { jaw_style: jaw.style, jaw_sensitivity: jaw.sensitivity } : {};
 
 async function call(
 	hass: HomeAssistant,
@@ -115,26 +119,40 @@ export const setFileOrder = (
 		{ ...files },
 	);
 
-// filePath: a media source ID, a URL or a path that HA may read
+// filePath: a media source ID, a URL or a path that HA may read. jaw: how
+// to build the jaw data sent after the upload (the defaults if left out)
 export const sendFile = (
 	hass: HomeAssistant,
 	target: ActionTarget,
 	filePath: string,
 	targetFilename: string,
+	jaw?: JawSettings,
 ) =>
 	callWithResponse<SentFile>(hass, "send_file", target, {
 		file_path: filePath,
 		target_filename: targetFilename,
+		...jawFields(jaw),
 	});
 
 export const sendFileFromTts = (
 	hass: HomeAssistant,
 	target: ActionTarget,
 	request: TtsRequest,
+	jaw?: JawSettings,
 ) =>
 	callWithResponse<SentFile>(hass, "send_file_from_tts", target, {
 		...request,
+		...jawFields(jaw),
 	});
+
+// Rebuilds a file's jaw data from its saved copy in HA's upload folder and
+// sends it
+export const sendJawData = (
+	hass: HomeAssistant,
+	target: ActionTarget,
+	filename: string,
+	jaw: JawSettings,
+) => call(hass, "send_jaw_data", target, { filename, ...jawFields(jaw) });
 
 // perform's answer: busy if the Skelly is already performing (nothing is
 // said then)
