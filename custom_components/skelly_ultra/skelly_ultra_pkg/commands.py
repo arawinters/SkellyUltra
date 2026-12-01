@@ -565,3 +565,23 @@ def delete_file(file_index: int, cluster: int) -> bytes:
         const.CMD_DELETE_FILE,
         int_to_hex(file_index, 2) + int_to_hex(cluster, 4),
     )
+
+
+def set_jaw_data(cluster: int, bitmap: bytes) -> bytes:
+    """CD: set a file's jaw movement data. No reply.
+
+    The bitmap has one bit per ~60 ms of the file, LSB first, 1 = jaw open
+    (see jaw.py and PROTOCOL.md section 13). The file is addressed by its
+    cluster only.
+
+    Raises:
+        ValueError: If cluster is out of range or the bitmap is longer than
+            255 bytes (the byte count is one byte)
+    """
+    _validate_cluster(cluster)
+    if len(bitmap) > 0xFF:
+        raise ValueError(f"Jaw data can be at most 255 bytes, got {len(bitmap)}")
+    return build_cmd(
+        const.CMD_SET_JAW_DATA,
+        int_to_hex(cluster, 4) + int_to_hex(len(bitmap), 1) + bitmap.hex().upper(),
+    )

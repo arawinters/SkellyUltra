@@ -425,6 +425,7 @@ The upload as the app does it (`RecordActivity`, its only upload path):
 - It writes the play order after an upload ([§11](#11-play-order)).
 - It overwrites existing files, restoring their settings after the upload ([§16](#16-device-quirks)).
 - It checks the free space with D2 like the app, before overwrites too, but doesn't enforce the 30-file limit.
+- On firmware with jaw data it sends CD after the play order is put right and the file list read again, for overwrites too ([§13](#13-jaw-movement-data-cd)).
 
 ## 11. Play order
 
@@ -467,9 +468,26 @@ The app sends CD once after an upload, on scene firmware, for the new file's clu
 
 `byteCount` is the number of bitmap bytes. The app ends up sending `floor(n / 8)` bytes: when `n` isn't a multiple of 8, it drops the last partial byte. A 30 s file is 500 windows, so 62 bytes. Since `byteCount` is one byte, CD holds at most 255 bytes = 2040 windows, about **2 min 2 s**; the app never gets near that, as its recordings stop at 30 s.
 
-CD addresses the file by cluster only, separately from the upload, so it may also work for a file uploaded earlier. *Unverified*: whether the device takes a second CD for a file that already has jaw data, and whether CD does anything in live mode (cluster 0).
+A CD frame is written without response like any other command, so it must fit in one write: `byteCount` + 8 ≤ MTU − 3. With an MTU of 247 that is 236 bytes (about 1 min 53 s).
 
-*Unverified on a device*: whether the jaw follows CD, whether it replaces audio-driven jaw movement, and whether CD survives a reboot.
+**This integration** builds the bitmap from the converted MP3 it uploads, decoded with ffmpeg, and sends CD after every upload on firmware with jaw data (Ultra Skelly v68+, 12 ft Skelly v14+, Lethal Lily v24+, Ultra Santa), never on v66. It skips CD when the clip is under 480 ms (no whole byte), and cuts the bitmap to what one write holds. The `send_jaw_data` action builds it from a given audio source and sends it for a file already on the device.
+
+It keeps the app's windows and packing but, by default, picks the open windows differently (the "syllables" style; `send_jaw_data` takes `jaw_style: app` for the app's rule):
+- **Why:** clips mastered loud go through a limiter, so nearly every speech window peaks at full scale. Under the app's rule the jaw then opens at the start of a phrase and stays open to its end ("I know him" was one 900 ms open).
+- **Open:** a window whose RMS level is at least 75% of the loudest level within 3 windows either side, and above 25% of the loudest level in the clip.
+- **Lone open windows are dropped:** 60 ms is too short to read as a mouth movement.
+- **No open run is longer than 6 windows (360 ms):** a longer one is closed at its quietest window, so speech with no dip between words still gets a close. This matters because the jaw holds its last state rather than following the audio (see below).
+- On the 12 ft Skelly this made the jaw close between words on four test clips, which the user preferred to the app's rule.
+
+**Tested on the 12 ft Skelly** (firmware v14, 2026-11-30, one clip of about 4 s, `merry-christmas.mp3`, cluster 402, uploaded earlier without CD):
+- **The jaw follows CD.** With CD, the mouth opened and closed with the words, much more than on a clip without CD (on the same device, at the same loudness). Without CD the jaw barely moves, however loud the clip.
+- **CD works for a file uploaded earlier.** This clip got its first CD long after its upload, by cluster only.
+- **A new CD replaces the old one.** A third CD with a 1-byte bitmap (from a half-second "Boo") made the jaw follow those 8 windows, ignoring the speech after them.
+- **Past the end of the bitmap the jaw holds its last state.** With the 1-byte bitmap, whose last bit was 1, the jaw stayed open after the first half second and shut only when the clip ended; it didn't go back to following the audio. So a bitmap cut short (the 255-byte cap, or one write's worth) leaves the jaw open or shut for the rest of the clip.
+- **CD survives a power cycle.** After 19 s without power the clip still moved its mouth with the words.
+- Right after power-up (37 s after power came back, 30 s after the BLE reconnect) the device ignored a C6 play command: no BBC6, nothing played. A minute later it played normally.
+
+*Unverified*: whether CD does anything in live mode (cluster 0), and whether an overwrite keeps or clears a file's jaw data (the integration sends CD again after an overwrite either way).
 
 ## 14. Live mode (classic Bluetooth)
 

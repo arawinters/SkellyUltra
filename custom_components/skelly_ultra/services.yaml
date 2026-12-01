@@ -184,6 +184,63 @@ delete_file:
       selector:
         text:
 
+send_jaw_data:
+  name: Send jaw data
+  description: Send jaw movement data for a file already on the Skelly, so its mouth moves with the speech. The data is built from an audio source, normally the clip that was uploaded. Uploads send it on their own, so this is for files uploaded without it or to send it again. Only on firmware that takes jaw data (12ft Skelly v14+, Ultra Skelly v68+, Lethal Lily v24+, Ultra Santa). The file can be specified either by file_index and cluster (both required), or by filename.
+  fields:
+    device_id:
+      name: Device id
+      description: The device registry id of the Skelly device to target
+      example: "1234567890abcdef"
+    entity_id:
+      name: Entity id
+      description: An entity id associated with the device. If provided, the device_id will be derived from this entity
+      example: "sensor.skelly_ultra_volume"
+    file_path:
+      name: File path
+      description: The audio to build the jaw data from, normally the clip that was uploaded. Takes the same sources as send_file (a local path in a folder listed in allowlist_external_dirs, an HTTP/HTTPS URL, a /media/... path or a media source ID). It is converted as for an upload, so the data matches what the device plays.
+      required: true
+      example: "/media/local/sounds/announcement.mp3"
+      selector:
+        text:
+    filename:
+      name: Filename
+      description: The name of the file on the device (e.g., "announcement.mp3"). Mutually exclusive with file_index and cluster.
+      required: false
+      example: "announcement.mp3"
+      selector:
+        text:
+    file_index:
+      name: File index
+      description: The file's index on the device. Must be used together with cluster. Mutually exclusive with filename.
+      required: false
+      example: 1
+      selector:
+        number:
+          min: 0
+          step: 1
+          mode: box
+    cluster:
+      name: Cluster
+      description: The file's cluster. Must be used together with file_index. Mutually exclusive with filename.
+      required: false
+      example: 12345678
+      selector:
+        number:
+          min: 0
+          step: 1
+          mode: box
+    jaw_style:
+      name: Jaw style
+      description: How to pick when the jaw opens. "syllables" (the default) opens on each syllable and closes between them, which works on loud, mastered clips. "app" is the phone app's rule, which on loud clips keeps the jaw open through whole phrases.
+      required: false
+      example: "syllables"
+      selector:
+        select:
+          options:
+            - "syllables"
+            - "app"
+
 edit_file:
   name: Edit file
   description: Change the movement, eye icon and lights a file on the Skelly device uses while it plays. The file is given by filename, or by file_index and cluster. Settings you leave out keep their current values, and only values that change are sent to the device.
