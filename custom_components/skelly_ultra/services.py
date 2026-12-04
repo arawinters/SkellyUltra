@@ -503,6 +503,7 @@ async def async_delete_file_service(hass: HomeAssistant, call: ServiceCall) -> N
             enabled_before = enabled_files(
                 file_list, (coordinator.data or {}).get("file_order") or []
             )
+            order_known = coordinator.file_order_complete
             _LOGGER.info(
                 "Deleting file '%s' (index=%d, cluster=%d) for entry %s",
                 file_info.name,
@@ -527,7 +528,7 @@ async def async_delete_file_service(hass: HomeAssistant, call: ServiceCall) -> N
             await coordinator.async_refresh_file_list(lock_held=True)
             try:
                 await async_fix_file_order_after_delete(
-                    adapter, coordinator, enabled_before, file_info
+                    adapter, coordinator, enabled_before, file_info, order_known
                 )
             except Exception as err:
                 _LOGGER.exception("Failed to put the play order right")

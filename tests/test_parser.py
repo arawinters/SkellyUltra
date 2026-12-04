@@ -89,3 +89,48 @@ def test_unknown_scene_is_kept_as_a_number() -> None:
     event = parser.parse_notification(None, data)
     assert event.scene == 7
     assert event.db_pos == 3
+
+
+# The play order reply (BBD1) a 12ft Skelly on firmware v14 sent for a
+# 13-entry order: it stops after 11 serials and half of the 12th, then ends
+# with the CRC (78) of what it sent.
+REAL_CUT_SHORT_FILE_ORDER = bytes.fromhex(
+    "BBD1 0D 0008 0009 000A 000B 000C 000D 0010 000E 000F 0011 0012 00 78"
+)
+
+
+def test_file_order_cut_short_by_the_device() -> None:
+    """Only whole serials are kept; the CRC doesn't become a file."""
+    event = parser.parse_notification(None, REAL_CUT_SHORT_FILE_ORDER)
+    assert isinstance(event, parser.FileOrderEvent)
+    assert event.file_indices == [8, 9, 10, 11, 12, 13, 16, 14, 15, 17, 18]
+    assert event.count == 13
+    assert not event.complete
+
+
+def test_whole_file_order() -> None:
+    serials = [8, 14, 13, 12, 11, 10, 9]
+    frame = b"\xbb\xd1" + bytes([len(serials)])
+    frame += b"".join(s.to_bytes(2, "big") for s in serials)
+    frame += b"\x5a"  # CRC, not checked
+    event = parser.parse_notification(None, frame)
+    assert event.file_indices == serials
+    assert event.count == 7
+    assert event.complete
+
+
+def test_eleven_entries_fit_in_the_reply() -> None:
+    serials = list(range(1, 12))
+    frame = b"\xbb\xd1" + bytes([11]) + b"".join(s.to_bytes(2, "big") for s in serials)
+    frame += b"\x00"
+    assert len(frame) == 26
+    event = parser.parse_notification(None, frame)
+    assert event.file_indices == serials
+    assert event.complete
+
+
+def test_empty_file_order() -> None:
+    event = parser.parse_notification(None, bytes.fromhex("BBD1 00 3D"))
+    assert event.file_indices == []
+    assert event.count == 0
+    assert event.complete

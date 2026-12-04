@@ -63,6 +63,7 @@
 		"file_count_reported": 3
 	},
 	"file_order": [1],
+	"file_order_complete": true,
 	"files": [
 		{
 			"name": "hello.mp3",

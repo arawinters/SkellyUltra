@@ -146,6 +146,7 @@ def no_settle_delay():
         ),
         # Store's delayed save checks the real loop time, which advance() doesn't move
         patch("custom_components.skelly_ultra.settings_sync.SETTINGS_SAVE_DELAY", 0),
+        patch("custom_components.skelly_ultra.order_memory.ORDER_SAVE_DELAY", 0),
     ):
         yield
 
