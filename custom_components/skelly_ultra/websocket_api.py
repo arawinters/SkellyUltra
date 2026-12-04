@@ -451,6 +451,10 @@ def build_files_payload(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, An
             "file_count_reported": data.get("file_count_reported"),
         },
         "file_order": file_order,
+        # False when the device's play order is longer than it can report
+        # and HA doesn't know the rest; "enabled" is then only right for
+        # the files the order starts with
+        "file_order_complete": data.get("file_order_complete", True),
         "files": [
             _file_payload(profile, f, f.file_index in enabled, skelly.jaw)
             for f in coordinator.file_list

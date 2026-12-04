@@ -112,7 +112,17 @@ class CapacityEvent:
 
 @dataclass
 class FileOrderEvent:
+    # The serials the reply holds, in play order
     file_indices: list[int]
+    # How many entries the play order has, as the reply's count byte says.
+    # The device cuts the reply short after 11 entries (PROTOCOL.md, BBD1),
+    # so file_indices can be shorter than this.
+    count: int = 0
+
+    @property
+    def complete(self) -> bool:
+        """Return True if the reply holds the whole play order."""
+        return len(self.file_indices) >= self.count
 
 
 @dataclass
@@ -196,6 +206,27 @@ def _parse_lights(hexstr: str, offset: int, count: int = 6) -> list[LightInfo]:
             ),
         )
     return lights
+
+
+def _parse_file_order(data: bytes) -> FileOrderEvent:
+    """Parse BBD1: `BB D1 <count> <count x serial u16> <crc8>`.
+
+    The device sends at most 27 bytes, so with more than 11 entries the
+    reply stops partway through the list and still ends with its CRC
+    (PROTOCOL.md, BBD1). A reply that is too short for its count is read
+    without its last byte, and only whole serials are kept: the CRC, or a
+    serial cut in half, must not become a file.
+    """
+    count = data[2] if len(data) > 2 else 0
+    body = data[3:]
+    if len(body) < 2 * count + 1:
+        # Cut short: the last byte is the CRC
+        body = body[:-1]
+    entries = min(count, len(body) // 2)
+    file_indices = [
+        int.from_bytes(body[i * 2 : i * 2 + 2], "big") for i in range(entries)
+    ]
+    return FileOrderEvent(file_indices=file_indices, count=count)
 
 
 def parse_notification(
@@ -338,12 +369,7 @@ def parse_notification(
         )
 
     if hexstr.startswith(const.RESP_FILE_ORDER):
-        count = int(hexstr[4:6], 16)
-        data_str = hexstr[6:]
-        if len(data_str) < count * 4:
-            count = len(data_str) // 4
-        file_indices = [int(data_str[i * 4 : i * 4 + 4], 16) for i in range(count)]
-        return FileOrderEvent(file_indices=file_indices)
+        return _parse_file_order(bytes(data))
 
     if hexstr.startswith(const.RESP_FILE_INFO):
         file_index = int(hexstr[4:8], 16)

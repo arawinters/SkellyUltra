@@ -111,6 +111,10 @@ async def async_write_file_order(
         )
 
     total = len(files)
+    requested = [f.file_index for f in files]
+    # The device reports at most 11 entries; the read-back below fills in
+    # the rest from this when the device's reply agrees with it
+    coordinator.order_memory.remember(requested)
     try:
         for position, file_info in enumerate(files, start=1):
             await adapter.client.set_file_order(
@@ -136,7 +140,6 @@ async def async_write_file_order(
             f"failed: {read_error!r}"
         ) from read_error
 
-    requested = [f.file_index for f in files]
     if file_order != requested:
         _LOGGER.warning(
             "Device reports file order %s after setting %s", file_order, requested
@@ -201,6 +204,7 @@ async def async_fix_file_order_after_delete(
     coordinator: Any,
     enabled_before: list[parser.FileInfoEvent],
     deleted: parser.FileInfoEvent,
+    order_known: bool = True,
 ) -> None:
     """Put the play order right after a file was deleted.
 
@@ -212,7 +216,17 @@ async def async_fix_file_order_after_delete(
 
     The caller must hold coordinator.action_lock and have refreshed the file
     list and order since the delete. Errors from the write are passed on.
+    `order_known` is False when only the start of the order was known
+    before the delete (order_memory.py): writing `enabled_before` would then
+    disable the files it doesn't list, so the order is left alone.
     """
+    if not order_known:
+        _LOGGER.warning(
+            "Only the start of the play order was known before deleting "
+            "'%s', so it wasn't put right; set the play order in HA to fix it",
+            deleted.name,
+        )
+        return
     remaining = [
         f
         for f in enabled_before
