@@ -22,6 +22,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from .client_adapter import SkellyClientAdapter
 from .const import DOMAIN, has_capability
 from .helpers import DeviceLoggerAdapter, files_updated_signal, get_device_profile
+from .order_memory import OrderMemory, resolve_file_order
 from .playback_guard import PlaybackGuard
 from .settings_sync import SettingsSync
 from .skelly_ultra_pkg import parser
@@ -82,6 +83,8 @@ class SkellyCoordinator(DataUpdateCoordinator):
         # None until a device answered
         self.firmware_version: int | None = None
         self.settings_sync = SettingsSync(self, entry, self._logger)
+        # The last whole play order, since the device reports 11 entries at most
+        self.order_memory = OrderMemory(hass, entry.entry_id)
         # Independent of _updates_paused (the Connected switch): holds off BLE
         # polling while the device plays an internal file.
         self.playback_guard = PlaybackGuard(
@@ -196,8 +199,35 @@ class SkellyCoordinator(DataUpdateCoordinator):
         self.settings_sync.remember(self.data)
 
     async def async_load_settings(self) -> None:
-        """Load the live settings HA last knew; call before the first connect."""
+        """Load the settings and play order HA last knew; call before the first connect."""
         await self.settings_sync.async_load()
+        await self.order_memory.async_load()
+
+    def _file_order_data(self, reply: parser.FileOrderEvent) -> dict[str, Any]:
+        """Return the coordinator data for a play order reply.
+
+        A reply cut short is completed from the remembered order when it
+        agrees with it (order_memory.py); a whole order is remembered.
+        """
+        file_order, complete = resolve_file_order(
+            reply.file_indices, reply.count, self.order_memory.order
+        )
+        if complete:
+            self.order_memory.remember(file_order)
+        elif (self.data or {}).get("file_order_complete", True):
+            self._logger.warning(
+                "The play order has %d entries, but the device reports only "
+                "the first %d and HA doesn't know the rest; set the play "
+                "order in HA to fix this",
+                reply.count,
+                len(reply.file_indices),
+            )
+        return {"file_order": file_order, "file_order_complete": complete}
+
+    @property
+    def file_order_complete(self) -> bool:
+        """Return False if only the start of the play order is known."""
+        return (self.data or {}).get("file_order_complete", True)
 
     @property
     def ha_controls_settings(self) -> bool:
@@ -410,7 +440,7 @@ class SkellyCoordinator(DataUpdateCoordinator):
             self._logger.debug("Loaded %d files from device", len(self._file_list))
 
             # Also fetch file order and capacity to get updated device state
-            file_order = await self.adapter.client.get_file_order(timeout=5.0)
+            order_reply = await self.adapter.client.get_file_order_reply(timeout=5.0)
             cap = await self.adapter.client.get_capacity(timeout=5.0)
 
             # Extract capacity info
@@ -423,7 +453,7 @@ class SkellyCoordinator(DataUpdateCoordinator):
                 updated_data = {
                     **self.data,
                     "file_count_received": len(self._file_list),
-                    "file_order": file_order,
+                    **self._file_order_data(order_reply),
                     "capacity_kb": capacity_kb,
                     "file_count_reported": file_count_reported,
                     "action_mode": action_mode,
@@ -470,9 +500,10 @@ class SkellyCoordinator(DataUpdateCoordinator):
         Unlike async_refresh_file_list, this only reads the order. The caller
         must hold action_lock. Errors from the device are passed on.
         """
-        file_order = await self.adapter.client.get_file_order(timeout=5.0)
-        self.async_merge_data({"file_order": file_order})
-        return file_order
+        order_reply = await self.adapter.client.get_file_order_reply(timeout=5.0)
+        data = self._file_order_data(order_reply)
+        self.async_merge_data(data)
+        return data["file_order"]
 
     @property
     def playback_active(self) -> bool:
@@ -635,7 +666,7 @@ class SkellyCoordinator(DataUpdateCoordinator):
                             self.adapter.client.get_volume,
                             self.adapter.client.get_live_name,
                             self.adapter.client.get_capacity,
-                            self.adapter.client.get_file_order,
+                            self.adapter.client.get_file_order_reply,
                         )
                         results = []
                         for i, query in enumerate(queries):
@@ -648,7 +679,7 @@ class SkellyCoordinator(DataUpdateCoordinator):
                             vol,
                             live_name,
                             cap,
-                            file_order,
+                            order_reply,
                         ) = results
                 except ConnectionLostError as ex:
                     raise UpdateFailed("Device disconnected during polling") from ex
@@ -735,8 +766,10 @@ class SkellyCoordinator(DataUpdateCoordinator):
                     "eye_icon": eye,
                     # action is a bitfield where bit 0 = head, bit 1 = arm, bit 2 = torso
                     "action": action,
-                    # file_order is a list of integers representing playback order
-                    "file_order": file_order,
+                    # file_order is a list of integers representing playback
+                    # order; file_order_complete is False when only its
+                    # start is known (order_memory.py)
+                    **self._file_order_data(order_reply),
                     # pin_code is the Bluetooth pairing PIN (e.g., "1234")
                     "pin_code": pin_code,
                     # Firmware version as shown, e.g. "v68"; read on connect
