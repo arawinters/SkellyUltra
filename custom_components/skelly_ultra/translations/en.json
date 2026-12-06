@@ -136,7 +136,7 @@
     },
     "send_file": {
       "name": "Send file",
-      "description": "Upload an audio file to the device. The file will be automatically converted to 44.1 kHz mono MP3 (32 kbps) if needed. Supports local files, HTTP/HTTPS URLs, Home Assistant media files (/media/...), and media source IDs (media-source://...). Returns the filename and file index on the device.",
+      "description": "Upload an audio file to the device. The file will be automatically converted to 44.1 kHz mono MP3 (32 kbps) if needed. Supports local files, HTTP/HTTPS URLs, Home Assistant media files (/media/...), and media source IDs (media-source://...). Returns the filename and file index on the device. Refused while the device is playing a file.",
       "fields": {
         "device_id": {
           "name": "Device ID",
@@ -166,7 +166,7 @@
     },
     "send_file_from_tts": {
       "name": "Send file from TTS",
-      "description": "Speak a message with a text-to-speech entity and upload the result to the device as an audio file. Returns the filename and file index on the device.",
+      "description": "Speak a message with a text-to-speech entity and upload the result to the device as an audio file. Returns the filename and file index on the device. Refused while the device is playing a file.",
       "fields": {
         "device_id": {
           "name": "Device ID",

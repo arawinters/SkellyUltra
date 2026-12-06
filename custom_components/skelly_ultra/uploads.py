@@ -106,6 +106,25 @@ def _get_transfer_sensor(hass: HomeAssistant, entry_id: str) -> Any | None:
     return data.transfer_sensor if data is not None else None
 
 
+class DevicePlayingError(HomeAssistantError):
+    """Something was refused because the device is playing a file."""
+
+
+def check_not_playing(coordinator: Any, what: str) -> None:
+    """Refuse `what` (e.g. "take boo.mp3") while the device plays a file.
+
+    Querying or writing to the device mid-playback can stop the file, and
+    uploads made then have left the device's file table wrong (a file
+    count it couldn't list, junk in the play order). The file list can't
+    be read then either, so jaw data could go to a stale cluster.
+    """
+    if coordinator.playback_active:
+        raise DevicePlayingError(
+            f"The device is playing a file, so it can't {what} now. "
+            "Try again once playback has stopped."
+        )
+
+
 def transfer_failed(
     hass: HomeAssistant,
     entry_id: str,
@@ -378,8 +397,13 @@ async def async_upload_audio(
 
     `local_file` itself is never deleted; temp files created during
     conversion are. Returns the filename stored on the device.
+
+    Refused while the device plays a file (see check_not_playing).
     """
     target_filename = normalize_target_filename(target_filename)
+    check_not_playing(
+        skelly_data(hass, entry_id).coordinator, f"take {target_filename}"
+    )
 
     # Get the transfer progress sensor for this entry
     transfer_sensor = _get_transfer_sensor(hass, entry_id)
@@ -434,6 +458,10 @@ async def async_upload_audio(
         # Acquire lock to prevent concurrent coordinator updates during file transfer
         _LOGGER.debug("Acquiring lock for file transfer")
         async with coordinator.action_lock:
+            # A file may have started playing during the conversion, or
+            # while this upload waited for the lock
+            check_not_playing(coordinator, f"take {target_filename}")
+
             # Store in hass.data for potential cancellation
             transfers[entry_id] = transfer_manager
             if transfer_sensor:
@@ -467,14 +495,7 @@ async def async_upload_audio(
             # gets that wrong (it drops one entry and lists another twice).
             # Read the order now so it can be put right afterwards.
             previous_order: list[int] | None = None
-            if existing_file is None and coordinator.playback_active:
-                # Querying the device mid-playback can stop the file
-                _LOGGER.warning(
-                    "A file is playing, so the play order won't be checked "
-                    "after uploading %s",
-                    target_filename,
-                )
-            elif existing_file is None:
+            if existing_file is None:
                 try:
                     previous_order = await coordinator.async_refresh_file_order()
                 except Exception as err:  # noqa: BLE001
@@ -538,6 +559,8 @@ async def async_upload_audio(
                     adapter, coordinator, target_filename, previous_order
                 )
 
+    except DevicePlayingError:
+        raise
     except FileTransferCancelled:
         _LOGGER.warning("File transfer was cancelled: %s", target_filename)
         if transfer_sensor:
@@ -689,8 +712,17 @@ async def _async_send_upload_jaw_data(
     The file's cluster comes from the refreshed file list, or for an
     overwrite from the list before the upload. The jaw settings `jaw` are
     remembered for the file. Errors are logged, not raised, since the
-    upload itself succeeded.
+    upload itself succeeded. Skipped if a file started playing after the
+    upload: the file list isn't refreshed then, so the cluster may be
+    stale.
     """
+    if coordinator.playback_active:
+        _LOGGER.warning(
+            "A file started playing after %s was uploaded, so no jaw data "
+            "was sent; send it later with skelly_ultra.send_jaw_data",
+            filename,
+        )
+        return
     new_file = next((f for f in coordinator.file_list if f.name == filename), None)
     cluster = new_file.cluster if new_file is not None else known_cluster
     if cluster is None:
@@ -782,6 +814,8 @@ async def async_resend_jaw_data(
         )
 
     async with coordinator.action_lock:
+        # A file may have started playing while the bitmap was built
+        check_not_playing(coordinator, f"take jaw data for {file_info.name}")
         sent = await async_send_jaw_data(adapter, file_info.cluster, bitmap)
     _LOGGER.info(
         "Sent jaw data for %s (cluster %d, %d bytes, %s %d)",

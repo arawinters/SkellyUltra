@@ -341,6 +341,61 @@ async def test_failed_jaw_data_doesnt_fail_the_upload(
     assert device.jaw_writes == []
 
 
+async def test_upload_refused_while_playing(hass, setup_integration, device, speech):
+    """Uploads during playback have left the device's file table wrong."""
+    from .conftest import coordinator
+
+    files_before = len(device.files)
+    coordinator(hass, setup_integration).mark_playback_active(30)
+    with pytest.raises(HomeAssistantError, match="playing a file"):
+        await action(
+            hass, "send_file", file_path=str(speech), target_filename="boo.mp3"
+        )
+    assert len(device.files) == files_before
+    assert not [w for w in device.writes if w[:2] in (b"\xaa\xc0", b"\xaa\xcd")]
+    coordinator(hass, setup_integration).mark_playback_inactive()
+
+
+async def test_overwrite_refused_while_playing(
+    hass, setup_integration, device, speech
+):
+    from .conftest import coordinator
+
+    laugh = device.file("laugh.mp3")
+    data_before = laugh.data
+    coordinator(hass, setup_integration).mark_playback_active(30)
+    with pytest.raises(HomeAssistantError, match="playing a file"):
+        await action(
+            hass, "send_file", file_path=str(speech), target_filename="laugh.mp3"
+        )
+    assert laugh.data == data_before
+    assert device.jaw_writes == []
+    coordinator(hass, setup_integration).mark_playback_inactive()
+
+
+async def test_no_jaw_data_if_playback_starts_during_upload(
+    hass, setup_integration, device, speech, monkeypatch, caplog
+):
+    """The file list isn't read during playback, so the cluster may be stale."""
+    from .conftest import coordinator
+
+    coord = coordinator(hass, setup_integration)
+    mark_loading = coord.mark_file_list_loading
+
+    def start_playing():
+        # Called once the transfer is done, before the file list refresh
+        coord.mark_playback_active(30)
+        mark_loading()
+
+    monkeypatch.setattr(coord, "mark_file_list_loading", start_playing)
+    await action(hass, "send_file", file_path=str(speech), target_filename="boo.mp3")
+    assert device.file("boo.mp3").data
+    assert device.jaw_writes == []
+    assert cd_writes(device) == []
+    assert "started playing after boo.mp3 was uploaded" in caplog.text
+    coord.mark_playback_inactive()
+
+
 async def test_jaw_data_is_cut_to_fit_one_write(
     hass, setup_integration, device, tmp_path
 ):
@@ -378,6 +433,31 @@ async def test_send_jaw_data_by_name(hass, setup_integration, device, speech):
     }
     assert device.jaw_writes == [(hello.cluster, hello.jaw)]
     assert mostly_open(hello.jaw[:2]) and hello.jaw[3] == 0
+
+
+async def test_send_jaw_data_refused_if_playback_starts(
+    hass, setup_integration, device, speech, monkeypatch
+):
+    """A file may start playing while the bitmap is built."""
+    from custom_components.skelly_ultra import uploads
+
+    from .conftest import coordinator
+
+    coord = coordinator(hass, setup_integration)
+    build = uploads.async_build_jaw_bitmap
+
+    async def build_then_play(*args):
+        bitmap = await build(*args)
+        coord.mark_playback_active(30)
+        return bitmap
+
+    monkeypatch.setattr(uploads, "async_build_jaw_bitmap", build_then_play)
+    with pytest.raises(HomeAssistantError, match="playing a file"):
+        await action(
+            hass, "send_jaw_data", file_path=str(speech), filename="hello.mp3"
+        )
+    assert device.jaw_writes == []
+    coord.mark_playback_inactive()
 
 
 async def test_send_jaw_data_by_index_and_cluster(
