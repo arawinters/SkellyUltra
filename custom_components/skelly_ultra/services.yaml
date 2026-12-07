@@ -72,7 +72,7 @@ cancel_file_transfer:
 
 send_file:
   name: Send file
-  description: Upload an audio file to the Skelly device. The file will be automatically converted to 44.1 kHz mono MP3 (32 kbps) if needed. Supports local paths, HTTP/HTTPS URLs, Home Assistant media URLs, and media source IDs (media-source://...), such as files uploaded through the media browser. Using a filename already existing on the device will replace that file. Returns the filename and file_index on the device, so a following play_file can play it.
+  description: Upload an audio file to the Skelly device. The file will be automatically converted to 44.1 kHz mono MP3 (32 kbps) if needed. Supports local paths, HTTP/HTTPS URLs, Home Assistant media URLs, and media source IDs (media-source://...), such as files uploaded through the media browser. Using a filename already existing on the device will replace that file. Returns the filename and file_index on the device, so a following play_file can play it. Refused while the device is playing a file.
   fields:
     device_id:
       name: Device id
@@ -120,7 +120,7 @@ send_file:
 
 send_file_from_tts:
   name: Send file from TTS
-  description: Speak a message with a text-to-speech entity and upload the result to the Skelly device as an audio file. Returns the filename and file_index on the device, so a following play_file can play it. Using a filename already existing on the device will replace that file.
+  description: Speak a message with a text-to-speech entity and upload the result to the Skelly device as an audio file. Returns the filename and file_index on the device, so a following play_file can play it. Using a filename already existing on the device will replace that file. Refused while the device is playing a file.
   fields:
     device_id:
       name: Device id
