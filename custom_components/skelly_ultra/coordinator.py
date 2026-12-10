@@ -442,6 +442,28 @@ class SkellyCoordinator(DataUpdateCoordinator):
             self._file_list = []
             self.async_merge_data({"file_count_received": 0})
 
+    async def async_read_capacity(self) -> Any:
+        """Read free space, file count and action mode (BBD2) and store them.
+
+        Unlike async_refresh_file_list, this doesn't read the file list, so it
+        works when the device has no files to list. The caller must hold
+        action_lock. Errors from the device are passed on.
+        """
+        cap = await self.adapter.client.get_capacity(timeout=5.0)
+        self.async_merge_data(
+            {
+                "capacity_kb": cap.capacity_kb,
+                "file_count_reported": cap.file_count,
+                "action_mode": cap.action_mode,
+            }
+        )
+        return cap
+
+    def clear_file_list(self) -> None:
+        """Store an empty file list and play order, e.g. after a format."""
+        self._file_list = []
+        self.async_merge_data({"file_count_received": 0, "file_order": []})
+
     async def async_refresh_file_order(self) -> list[int]:
         """Fetch the play order from the device and store it.
 

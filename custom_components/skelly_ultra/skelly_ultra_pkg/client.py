@@ -865,6 +865,21 @@ class SkellyClient:
     async def format_device(self) -> None:
         await self.send_command(commands.format_device())
 
+    async def format_device_with_confirmation(self, timeout: float = 30.0) -> bool:
+        """Erase every file on the device and wait for it to confirm.
+
+        Sends C8 and waits for BBC8 (PROTOCOL.md section 12). Every file
+        goes, the default sounds included.
+
+        Returns:
+            True if the device reported the format done (result 0)
+
+        Raises:
+            TimeoutError: If no BBC8 arrives within the timeout
+        """
+        ev = await self._request(commands.format_device(), parser.FormatEvent, timeout)
+        return ev.success == 0
+
     async def get_file_list(self, timeout: float = 10.0) -> list[parser.FileInfoEvent]:
         """Query list of files and await all FileInfoEvents from the device.
 
