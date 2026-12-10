@@ -492,7 +492,11 @@ class SkellyCoordinator(DataUpdateCoordinator):
     def clear_file_list(self) -> None:
         """Store an empty file list and play order, e.g. after a format."""
         self._file_list = []
-        self.async_merge_data({"file_count_received": 0, "file_order": []})
+        # The old order is gone with the files; an empty one is a whole order
+        self.order_memory.remember([])
+        self.async_merge_data(
+            {"file_count_received": 0, "file_order": [], "file_order_complete": True}
+        )
 
     async def async_refresh_file_order(self) -> list[int]:
         """Fetch the play order from the device and store it.
