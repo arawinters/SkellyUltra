@@ -108,6 +108,10 @@ class CapacityEvent:
     capacity_kb: int
     file_count: int
     mode_str: str
+    # BBD2 byte 7 as the device sent it. The integration calls 0 "transfer
+    # mode" and anything else "set action", but the meaning is unverified
+    # (PROTOCOL.md, BBD2), so the raw value is kept too.
+    action_mode: int = 0
 
 
 @dataclass
@@ -335,6 +339,7 @@ def parse_notification(
             capacity_kb=capacity,
             file_count=file_count,
             mode_str=mode_str,
+            action_mode=action_mode,
         )
 
     if hexstr.startswith(const.RESP_FILE_ORDER):

@@ -194,6 +194,20 @@ async def test_file_sensors(hass, setup_integration, device):
         hass.states.get(entity_id(hass, entry, "sensor", "capacity_kb")).state == "4000"
     )
     assert hass.states.get(entity_id(hass, entry, "sensor", "pin_code")).state == "1234"
+    assert (
+        hass.states.get(entity_id(hass, entry, "sensor", "action_mode")).state == "1"
+    )
+
+
+async def test_action_mode_sensor_shows_zero(hass, config_entry, mock_ble, device):
+    """A device reporting 0 in BBD2 byte 7 shows 0, not unknown."""
+    device.action_mode = 0
+    entry = config_entry
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert (
+        hass.states.get(entity_id(hass, entry, "sensor", "action_mode")).state == "0"
+    )
 
 
 def _unique_ids(hass, entry) -> set[str]:

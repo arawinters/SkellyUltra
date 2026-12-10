@@ -89,3 +89,17 @@ def test_unknown_scene_is_kept_as_a_number() -> None:
     event = parser.parse_notification(None, data)
     assert event.scene == 7
     assert event.db_pos == 3
+
+
+def test_capacity_keeps_the_raw_action_mode() -> None:
+    """BBD2 byte 7 comes through as the number the device sent."""
+    data = bytes.fromhex("BBD2 0001D7FC 5C 00")
+    event = parser.parse_notification(None, data)
+    assert event.capacity_kb == 120828
+    assert event.file_count == 92
+    assert event.action_mode == 0
+    assert event.mode_str == "Transfer Mode"
+
+    event = parser.parse_notification(None, bytes.fromhex("BBD2 00000FA0 03 01"))
+    assert event.action_mode == 1
+    assert event.mode_str == "Set Action"
