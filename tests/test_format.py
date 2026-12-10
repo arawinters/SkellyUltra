@@ -43,7 +43,11 @@ async def test_format_action_erases_every_file(hass, setup_integration, device):
     assert len(format_writes(device)) == 1
     assert sensor(hass, entry, "file_count_reported") == "0"
     assert sensor(hass, entry, "file_count_received") == "0"
-    assert coordinator(hass, entry).file_list == []
+    coord = coordinator(hass, entry)
+    assert coord.file_list == []
+    assert coord.data["file_order"] == []
+    assert coord.file_order_complete
+    assert coord.order_memory.order == []
 
 
 async def test_format_action_needs_confirm(hass, setup_integration, device):

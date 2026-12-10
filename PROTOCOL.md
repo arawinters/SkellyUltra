@@ -295,6 +295,16 @@ The tail is told apart by where the `5C 55` name marker sits:
 |---|---|
 | 2 | Count |
 | 3… | Count × serial u16, in play order |
+| last | CRC |
+
+**At most 27 bytes, so 11 entries.** Tested on the 12ft Skelly (firmware v14) with a 13-entry order:
+- The reply stopped after 11 serials and the first byte of the 12th, then ended with a valid CRC over what it sent: `BB D1 0D 0008 … 0012 00 78`.
+- The count byte still said 13. The reply wasn't split across notifications: no more came.
+- Orders of up to 11 entries are reported in full.
+- Whether this depends on the connection's MTU is *unknown*; the phone app wasn't tested with long orders.
+- The 13 C9 writes were all accepted. Whether the device's own playback (sensor mode) reaches entries past the 11th is *untested*.
+
+The integration reads only whole serials before the CRC. It fills in a cut-short order from the last whole order it wrote or read, when the reply agrees with it (same count, same entries as far as the reply goes); that order is kept across restarts. Otherwise it treats the order as only partly known. It then doesn't rewrite the order after uploads and deletes, since that would disable the files it can't see.
 
 ### BBD2 capacity
 

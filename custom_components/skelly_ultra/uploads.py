@@ -505,6 +505,15 @@ async def async_upload_audio(
                         target_filename,
                         err,
                     )
+                if previous_order is not None and not coordinator.file_order_complete:
+                    # Writing [new] + the part HA knows would disable the rest
+                    _LOGGER.warning(
+                        "Only the start of the play order is known, so it "
+                        "won't be put right after uploading %s; set the play "
+                        "order in HA afterwards",
+                        target_filename,
+                    )
+                    previous_order = None
 
             await transfer_manager.send_file(
                 adapter.client,

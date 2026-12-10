@@ -116,6 +116,10 @@ export interface FilesPayload {
 		file_count_reported: number | null;
 	};
 	file_order: number[]; // file indices of the enabled files, in play order
+	// False when the device's play order is longer than the 11 entries it
+	// can report and HA doesn't know the rest: file_order is then only its
+	// start, and files after it may show as disabled when they aren't
+	file_order_complete: boolean;
 	files: FileEntry[];
 	jaw: JawInfo;
 	transfer: TransferState;

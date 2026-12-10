@@ -133,6 +133,10 @@ class FakeSkellyDevice:
         self.fail_connect = False
         self.connect_count = 0
         self.reachable = True  # False: out of range, HA cannot see it
+        # The longest BBD1 (play order) reply the device sends, CRC included
+        self.order_reply_max = 27
+        # Every C9 (play order write) received: (total, position, serial)
+        self.order_writes: list[tuple[int, int, int]] = []
 
     @property
     def order(self) -> list[int]:
@@ -324,8 +328,13 @@ class FakeSkellyDevice:
             self._notify(frame)
 
     def _cmd_AAD1(self, p):
+        # Like the 12ft Skelly on firmware v14: the reply ends with a CRC and
+        # is at most 27 bytes, so it stops partway through an order longer
+        # than 11 entries (PROTOCOL.md, BBD1)
         frame = b"\xbb\xd1" + bytes([len(self.order)])
         frame += b"".join(i.to_bytes(2, "big") for i in self.order)
+        frame = frame[: self.order_reply_max - 1]
+        frame += bytes.fromhex(commands.crc8(frame))
         self._notify(frame)
 
     def _cmd_AAD2(self, p):
@@ -420,6 +429,7 @@ class FakeSkellyDevice:
     # effect once the last position (index == total) arrives.
     def _cmd_AAC9(self, p):
         total, index, serial = p[0], p[1], int.from_bytes(p[2:4], "big")
+        self.order_writes.append((total, index, serial))
         f = next(f for f in self.files if f.index == serial)
         assert f.name == self._name_after(p, 4)
         if index == 1:

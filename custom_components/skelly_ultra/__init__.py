@@ -18,6 +18,7 @@ from .data import SkellyConfigEntry, SkellyData, get_skelly_data, skelly_entries
 from .frontend import async_setup_frontend, async_update_panel
 from .helpers import DeviceLoggerAdapter, get_device_info, get_device_name
 from .jaw_clips import JawClips, async_remove_jaw_clips
+from .order_memory import async_remove_order_memory
 from .perform import PerformManager, async_remove_perform_history
 from .services import register_services, unregister_services
 from .settings_sync import async_remove_settings
@@ -267,3 +268,4 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     await async_remove_perform_history(hass, entry.entry_id)
     await async_remove_jaw_clips(hass, entry.entry_id)
     await async_remove_settings(hass, entry.entry_id)
+    await async_remove_order_memory(hass, entry.entry_id)
