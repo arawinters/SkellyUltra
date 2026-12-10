@@ -2,3 +2,6 @@
 .venv/
 .pytest_cache/
 frontend/node_modules/
+
+# Device logs saved while troubleshooting; may hold personal details
+skelly-logs/
