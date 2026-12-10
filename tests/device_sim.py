@@ -429,6 +429,11 @@ class FakeSkellyDevice:
             self.order = [s for _, s in sorted(self._pending_order)]
             self._pending_order = []
 
+    def _cmd_AAC8(self, p):  # format: every file goes, and the play order
+        self.files = []
+        self.order = []
+        self._notify(b"\xbb\xc8\x00")
+
     def _cmd_AAC7(self, p):  # delete
         index = int.from_bytes(p[0:2], "big")
         cluster = int.from_bytes(p[2:6], "big")

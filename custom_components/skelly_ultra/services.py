@@ -31,6 +31,7 @@ from .file_settings import (
     check_file_selector,
     find_file,
 )
+from .format_device import async_format_device
 from .data import SkellyNotFoundError, get_skelly_data, skelly_data
 from .helpers import resolve_skelly
 from .perform import SERVICE_PERFORM, async_perform
@@ -180,6 +181,15 @@ SERVICE_DELETE_FILE = vol.Schema(
         # Ensure at least one file identification method is provided
         cv.has_at_least_one_key("filename", "file_index"),
     )
+)
+
+SERVICE_FORMAT_DEVICE = vol.Schema(
+    {
+        vol.Optional("device_id"): cv.string,
+        vol.Optional("entity_id"): cv.entity_id,
+        # Must be true: the format can't be undone
+        vol.Required("confirm"): cv.boolean,
+    }
 )
 
 SERVICE_SEND_JAW_DATA = vol.Schema(
@@ -551,6 +561,22 @@ async def async_delete_file_service(hass: HomeAssistant, call: ServiceCall) -> N
         raise HomeAssistantError(f"Failed to delete file: {exc}") from exc
 
 
+async def async_format_device_service(hass: HomeAssistant, call: ServiceCall) -> None:
+    """Erase every file on the device, the default sounds included.
+
+    Needs confirm: true, since it can't be undone (see format_device.py).
+    """
+    if call.data.get("confirm") is not True:
+        raise ServiceValidationError(
+            "Formatting erases every file on the device, the default sounds "
+            "included, and can't be undone. Call it with confirm: true."
+        )
+    _adapter, entry_id = get_adapter_from_service_call(
+        hass, call, raise_on_error=True
+    )
+    await async_format_device(hass, entry_id)
+
+
 async def async_send_jaw_data_service(
     hass: HomeAssistant, call: ServiceCall
 ) -> ServiceResponse:
@@ -684,6 +710,12 @@ _SERVICES: tuple[tuple[str, Any, vol.Schema, SupportsResponse], ...] = (
         "delete_file",
         async_delete_file_service,
         SERVICE_DELETE_FILE,
+        SupportsResponse.NONE,
+    ),
+    (
+        "format_device",
+        async_format_device_service,
+        SERVICE_FORMAT_DEVICE,
         SupportsResponse.NONE,
     ),
     (

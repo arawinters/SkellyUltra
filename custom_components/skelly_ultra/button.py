@@ -1,8 +1,9 @@
-"""Button platform: trigger a movement, push settings, clear perform history."""
+"""Button platform: trigger a movement, push settings, clear perform history, format."""
 
 from __future__ import annotations
 
 import logging
+import time
 
 from homeassistant.components.button import ButtonEntity
 from homeassistant.const import EntityCategory
@@ -13,6 +14,11 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from .coordinator import SkellyCoordinator
 from .data import SkellyConfigEntry
 from .entity import SkellyCoordinatorEntity, SkellyEntity, async_run_command
+from .format_device import (
+    FORMAT_CONFIRM_SECONDS,
+    FORMAT_WARNING,
+    async_format_device,
+)
 from .helpers import get_device_info
 from .perform import PerformManager
 
@@ -34,6 +40,7 @@ async def async_setup_entry(
             SkellyClearPerformHistoryButton(
                 data.perform, entry.entry_id, device_info
             ),
+            SkellyFormatDeviceButton(coordinator, entry.entry_id, device_info),
         ]
     )
 
@@ -132,3 +139,39 @@ class SkellyClearPerformHistoryButton(SkellyEntity, ButtonEntity):
         """Clear the perform line history."""
         await self._manager.async_clear()
         _LOGGER.info("Cleared perform history")
+
+
+class SkellyFormatDeviceButton(SkellyCoordinatorEntity, ButtonEntity):
+    """Button that erases every file on the device, after a second press.
+
+    The first press formats nothing: it arms the button and raises a warning,
+    which the UI shows. Only a second press within FORMAT_CONFIRM_SECONDS
+    formats the device. After that the next press only warns again.
+    """
+
+    _attr_icon = "mdi:delete-forever"
+    _attr_entity_category = EntityCategory.CONFIG
+
+    def __init__(
+        self,
+        coordinator: SkellyCoordinator,
+        entry_id: str,
+        device_info: DeviceInfo | None,
+    ) -> None:
+        """Initialize the format device button."""
+        super().__init__(
+            coordinator, entry_id, device_info, "format_device", "Format Device"
+        )
+        self._entry_id = entry_id
+        # time.monotonic() of the press that armed the button, or None
+        self._armed_at: float | None = None
+
+    async def async_press(self) -> None:
+        """Warn on the first press; format on a second press soon after."""
+        now = time.monotonic()
+        armed_at, self._armed_at = self._armed_at, None
+        if armed_at is None or now - armed_at > FORMAT_CONFIRM_SECONDS:
+            self._armed_at = now
+            _LOGGER.warning("Format Device pressed once; waiting for confirmation")
+            raise ServiceValidationError(FORMAT_WARNING)
+        await async_format_device(self.hass, self._entry_id)

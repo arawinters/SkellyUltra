@@ -232,6 +232,24 @@
         }
       }
     },
+    "format_device": {
+      "name": "Format device",
+      "description": "Erase every file on the device, the default sounds included. The app calls this a factory reset. It can't be undone, and the default sounds can't be downloaded from the device first. Refused while the device is playing a file. Saved copies in the upload folder are kept, so clips can be uploaded again. The Format Device button does the same after a second press.",
+      "fields": {
+        "device_id": {
+          "name": "Device ID",
+          "description": "The device registry ID of the device to target."
+        },
+        "entity_id": {
+          "name": "Entity ID",
+          "description": "An entity ID associated with the device. If provided, the device_id will be derived from this entity."
+        },
+        "confirm": {
+          "name": "Confirm",
+          "description": "Must be true. Formatting erases every file and can't be undone."
+        }
+      }
+    },
     "send_jaw_data": {
       "name": "Send jaw data",
       "description": "Send jaw movement data for a file already on the device, so its mouth moves with the speech. The data is built from an audio source, normally the clip that was uploaded. Uploads send it on their own, so this is for files uploaded without it or to send it again. Only on firmware that takes jaw data. The file can be specified either by file_index and cluster (both required), or by filename.",
