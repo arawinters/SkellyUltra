@@ -98,6 +98,8 @@ class FakeSkellyDevice:
         self.channels = [1, 1, 0, 0, 0, 0]
         self.show_mode = 0
         self.capacity_kb = 4000
+        # BBD2 byte 7 ("action mode"; 0 = "transfer mode", unverified)
+        self.action_mode = 1
         self.action = 0
         self.eye_icon = 1
         self.lights = _lights()
@@ -330,7 +332,7 @@ class FakeSkellyDevice:
         self._notify(
             b"\xbb\xd2"
             + self.capacity_kb.to_bytes(4, "big")
-            + bytes([len(self.files), 1])
+            + bytes([len(self.files), self.action_mode])
         )
 
     def _cmd_AAFD(self, p):

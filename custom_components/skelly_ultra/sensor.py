@@ -74,6 +74,14 @@ SENSORS: tuple[SkellySensorEntityDescription, ...] = (
         value_fn=lambda data: data.get("file_count_received"),
     ),
     SkellySensorEntityDescription(
+        # BBD2 byte 7, raw. 0 is called "transfer mode" in PROTOCOL.md, but
+        # that meaning is unverified, so no label is put on it here.
+        key="action_mode",
+        name="Action Mode",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda data: data.get("action_mode"),
+    ),
+    SkellySensorEntityDescription(
         key="file_order",
         name="File Order",
         value_fn=lambda data: str(data.get("file_order", [])),

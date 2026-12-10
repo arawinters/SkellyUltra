@@ -416,6 +416,7 @@ class SkellyCoordinator(DataUpdateCoordinator):
             # Extract capacity info
             capacity_kb = getattr(cap, "capacity_kb", None) if cap else None
             file_count_reported = getattr(cap, "file_count", None) if cap else None
+            action_mode = getattr(cap, "action_mode", None) if cap else None
 
             # Update coordinator data with file list, order, and capacity
             if self.data:
@@ -425,6 +426,7 @@ class SkellyCoordinator(DataUpdateCoordinator):
                     "file_order": file_order,
                     "capacity_kb": capacity_kb,
                     "file_count_reported": file_count_reported,
+                    "action_mode": action_mode,
                 }
                 self.async_set_updated_data(updated_data)
         except ConnectionLostError:
