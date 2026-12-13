@@ -37,7 +37,12 @@ from homeassistant.util import raise_if_invalid_path, slugify
 
 from .const import CAPABILITY_JAW_DATA, DOMAIN, UPLOAD_FOLDER
 from .data import get_skelly_data, skelly_data
-from .file_order import MAX_ENABLED_FILES, async_write_file_order
+from .file_order import (
+    MAX_ENABLED_FILES,
+    async_write_file_order,
+    enabled_files,
+    find_files_again,
+)
 from .file_settings import (
     async_load_file_list_for_change,
     async_restore_file_settings,
@@ -515,6 +520,27 @@ async def async_upload_audio(
                     )
                     previous_order = None
 
+            # The upload can renumber the files already there (a new file
+            # that lands in space freed by a delete takes a lower serial),
+            # so remember which files the order enables, not just their
+            # serials. A device with no files may not answer D0 at all, so
+            # the list is only read when the order enables something.
+            enabled_before: list[Any] = []
+            if previous_order:
+                await coordinator.async_refresh_file_list(lock_held=True)
+                enabled_before = enabled_files(coordinator.file_list, previous_order)
+                if any(f.name == target_filename for f in coordinator.file_list):
+                    # An overwrite the cached file list didn't know about:
+                    # the device leaves the order alone
+                    previous_order = None
+                elif not coordinator.file_list:
+                    _LOGGER.warning(
+                        "Couldn't read the file list before uploading %s, so "
+                        "the play order can't be put right afterwards",
+                        target_filename,
+                    )
+                    previous_order = None
+
             await transfer_manager.send_file(
                 adapter.client,
                 file_data,
@@ -565,7 +591,7 @@ async def async_upload_audio(
             if previous_order is not None:
                 # Reads the file list, so the refresh below isn't needed
                 file_list_refreshed = await _async_put_new_file_first(
-                    adapter, coordinator, target_filename, previous_order
+                    adapter, coordinator, target_filename, previous_order, enabled_before
                 )
 
     except DevicePlayingError:
@@ -850,11 +876,15 @@ async def _async_put_new_file_first(
     coordinator: Any,
     filename: str,
     previous_order: list[int],
+    enabled_before: list[Any],
 ) -> bool:
     """Make a newly uploaded file first in the play order.
 
     The other files keep the order and enabled state they had before the
-    upload (`previous_order`). The caller must hold coordinator.action_lock.
+    upload: `enabled_before` are the files `previous_order` enabled. They
+    are found again by cluster and name, since the upload can renumber
+    them (a new file in space freed by a delete takes a lower serial, and
+    the files after it move up). The caller must hold coordinator.action_lock.
     Errors are logged, not raised, since the upload itself succeeded.
     Returns True if the file list was read from the device.
     """
@@ -879,23 +909,19 @@ async def _async_put_new_file_first(
             )
             return True
 
-        by_index = {f.file_index: f for f in file_list}
-        # The device can list a file twice; keep its first place only
-        files = [new_file]
-        seen = {new_file.file_index}
-        for file_index in previous_order:
-            file_info = by_index.get(file_index)
-            if file_info is not None and file_index not in seen:
-                seen.add(file_index)
-                files.append(file_info)
+        files = [new_file] + [
+            f
+            for f in find_files_again(file_list, enabled_before)
+            if f.file_index != new_file.file_index
+        ]
         files = files[:MAX_ENABLED_FILES]
 
         wanted = [f.file_index for f in files]
         current = coordinator.data.get("file_order") if coordinator.data else None
         if current is None or current == wanted:
             return True
-        if current == previous_order:
-            # The device didn't touch the order, so the file was there
+        if not previous_order and current == previous_order:
+            # The device didn't touch an empty order, so the file was there
             # before (an overwrite the cached file list didn't know about)
             return True
         _LOGGER.info(

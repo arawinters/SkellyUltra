@@ -137,6 +137,11 @@ class FakeSkellyDevice:
         self.order_reply_max = 27
         # Every C9 (play order write) received: (total, position, serial)
         self.order_writes: list[tuple[int, int, int]] = []
+        # Where the next new upload goes in flash. None: after every file.
+        # A cluster below others (space a delete freed) makes the device
+        # number the files by cluster again, so the new file takes a lower
+        # serial and the files after it move up (seen on the 12 ft Skelly).
+        self.next_upload_cluster: int | None = None
 
     @property
     def order(self) -> list[int]:
@@ -515,6 +520,10 @@ class FakeSkellyDevice:
             existing.scene = LightScene.CUSTOM
         else:
             new = self.add_file(name, data=data)
+            if self.next_upload_cluster is not None:
+                new.cluster = self.next_upload_cluster
+                self.next_upload_cluster = None
+                self._number_files_by_cluster()
             # Like the real device: a new file goes first in the play order,
             # but only the last entry moves down, so the first one is lost
             # and the last one is listed twice ([3, 1] -> [4, 1, 1]).
@@ -527,6 +536,14 @@ class FakeSkellyDevice:
             self.order = order
         self._upload = None
         self._notify(b"\xbb\xc3\x00")
+
+    def _number_files_by_cluster(self) -> None:
+        """Give the files serials in flash order; order entries follow by name."""
+        self.files.sort(key=lambda f: f.cluster)
+        for serial, f in enumerate(self.files, start=1):
+            f.index = serial
+        serials = {f.name: f.index for f in self.files}
+        self._order = [(serials.get(name, s), name) for s, name in self._order]
 
     def _cmd_AACD(self, p):  # jaw data: cluster u32, byte count, bitmap
         cluster = int.from_bytes(p[0:4], "big")
