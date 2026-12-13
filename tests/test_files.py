@@ -188,6 +188,43 @@ async def test_new_file_goes_first_and_keeps_the_play_order(
 
 
 @needs_ffmpeg
+async def test_new_file_in_freed_space_keeps_the_play_order(
+    hass, setup_integration, device, tone
+):
+    """A new file in space a delete freed takes a lower serial.
+
+    Seen on the 12 ft Skelly after deleting its default sounds: the new file
+    became serial 1 and the files after it moved up one. The order must be
+    put right by which files were enabled, not by their old serials.
+    """
+    freed = device.file("hello.mp3").cluster
+    await action(hass, "delete_file", filename="hello.mp3")
+    await action(hass, "set_file_order", filenames=["scream.mp3", "laugh.mp3"])
+    device.next_upload_cluster = freed
+    await action(hass, "send_file", file_path=str(tone), target_filename="new.mp3")
+    assert device.file("new.mp3").index == 1, "the simulator renumbered"
+    assert device.file_names_in_order() == ["new.mp3", "scream.mp3", "laugh.mp3"]
+    coordinator = setup_integration.runtime_data.coordinator
+    assert coordinator.data["file_order"] == device.order
+
+
+@needs_ffmpeg
+async def test_new_file_in_freed_space_with_one_enabled_file(
+    hass, setup_integration, device, tone
+):
+    """The case seen on the device: one enabled file, which the new one
+    pushed from serial 1 to 2, so the old serial named the new file."""
+    freed = device.file("hello.mp3").cluster
+    await action(hass, "delete_file", filename="hello.mp3")
+    await action(hass, "delete_file", filename="laugh.mp3")
+    assert device.file("scream.mp3").index == 1
+    await action(hass, "set_file_order", filenames=["scream.mp3"])
+    device.next_upload_cluster = freed
+    await action(hass, "send_file", file_path=str(tone), target_filename="new.mp3")
+    assert device.file_names_in_order() == ["new.mp3", "scream.mp3"]
+
+
+@needs_ffmpeg
 async def test_overwriting_a_file_leaves_the_play_order(
     hass, setup_integration, device, tone
 ):

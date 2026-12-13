@@ -449,7 +449,8 @@ The play order is the list of serials the device plays in turn; BBD1 reports it.
 **After an upload of a new file**, the firmware rewrites the order wrongly: from `[3, 1]` it makes `[4, 1, 1]`.
 - The first previously enabled file is lost, and the last one is listed twice.
 - Overwrites leave the order alone.
-- The app doesn't fix this. This integration writes `[new] + previous order` instead.
+- **A new file can renumber the others.** Seen on the 12 ft Skelly (v14, 2026-12-13): after its 6 default sounds were deleted, leaving one file at serial 1, the next upload became serial 1 and the old file moved to 2. Later uploads took the next serial up. The device seems to number files in flash order, and the new file filled the space the deleted files left (*unverified*).
+- The app doesn't fix the order. This integration writes the new file first, then the files the order enabled before the upload, in the same order. It finds them by cluster and name, not by their old serials.
 
 ## 12. Playback, delete and format
 
