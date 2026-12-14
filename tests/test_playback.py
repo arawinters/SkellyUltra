@@ -112,6 +112,9 @@ async def test_polling_resumes_if_end_of_file_is_missed(
     )
     before = queries(device)
     await advance(hass, 20)  # 4 s file + 10 s margin passed; no "stopped" came
+    # The player doesn't stay "playing", which would hold off automations
+    # that wait for the Skelly to be idle (2026-12-13)
+    assert hass.states.get(player(hass, entry)).state == MediaPlayerState.IDLE
     await advance(hass, 31)
     assert queries(device) > before
 

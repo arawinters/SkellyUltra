@@ -157,13 +157,15 @@ class PlaybackGuard:
     def _on_timeout(self) -> None:
         """Force-resume polling if no 'playback stopped' event arrived in time."""
         self._timer = None
+        was_active = self._active
+        # Inactive before on_changed runs, so listeners see playback ended
+        self._active = False
         self._set_playback(None)
-        if self._active:
+        if was_active:
             self._logger.warning(
                 "Playback-active flag timed out without a stop event; "
                 "resuming device polling"
             )
-            self._active = False
             self._on_ended()
 
     def stop_timer(self) -> None:
