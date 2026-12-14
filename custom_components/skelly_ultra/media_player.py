@@ -25,12 +25,18 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from .data import SkellyConfigEntry, skelly_data
 from .const import DOMAIN
 from .coordinator import SkellyCoordinator
 from .entity import SkellyCoordinatorEntity, async_run_command
-from .helpers import get_device_info, get_device_profile, get_eye_icon_path
+from .helpers import (
+    files_updated_signal,
+    get_device_info,
+    get_device_profile,
+    get_eye_icon_path,
+)
 from .skelly_ultra_pkg import parser
 from .skelly_ultra_pkg.audio_processor import AudioProcessor, AudioProcessingError
 from .uploads import async_resolve_audio_source, remove_temp_files
@@ -540,6 +546,14 @@ class SkellyInternalFilesPlayer(
         self.async_on_remove(
             self.adapter.client.add_event_listener(self._handle_device_event)
         )
+        # And the end of playback when the device's report of it was missed
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                files_updated_signal(self.coordinator.config_entry.entry_id),
+                self._handle_playback_changed,
+            )
+        )
         # Pre-load eye icon images to avoid blocking I/O in property getter
         await self._async_load_eye_icon_cache()
         # Load file list on startup via coordinator
@@ -597,6 +611,22 @@ class SkellyInternalFilesPlayer(
 
         # (The coordinator follows the same reports, to hold off polling.)
         self.async_write_ha_state()
+
+    @callback
+    def _handle_playback_changed(self) -> None:
+        """Go idle once the coordinator gave up waiting for the end of a file.
+
+        The device doesn't always report the end of a file (seen on the 12 ft
+        Skelly). The coordinator's safety timer then ends playback; without
+        this the player would stay "playing" until the next file is played.
+        """
+        if (
+            self._is_playing
+            and self.coordinator.playback is None
+            and not self.coordinator.playback_active
+        ):
+            self._is_playing = False
+            self.async_write_ha_state()
 
     @property
     def state(self) -> MediaPlayerState:
