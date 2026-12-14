@@ -810,3 +810,90 @@ async def test_set_file_order_reports_what_device_did(hass, setup_integration, d
         "laugh.mp3",
         "scream.mp3",
     ]
+
+
+# ---- 12 ft Skelly: play order limit and show mode -------------------------
+
+
+async def setup_12ft(hass, mock_ble, files: int):
+    """A 12 ft Skelly with `files` files, all enabled, that breaks like the
+    real one when its play order reaches 11 entries."""
+    device = mock_ble
+    while len(device.files) < files:
+        device.add_file(f"clip{len(device.files) + 1}.mp3")
+    device.order = [f.index for f in device.files]
+    device.order_breaks_at = 11
+    device.firmware_version = 14
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"address": device.address, CONF_DEVICE_TYPE: DEVICE_TYPE_SKELLY_12FT},
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    return entry
+
+
+async def test_12ft_refuses_a_play_order_over_10(hass, mock_ble):
+    await setup_12ft(hass, mock_ble, files=11)
+    names = [f.name for f in mock_ble.files]
+    mock_ble.order_writes.clear()
+    with pytest.raises(HomeAssistantError, match="At most 10 files"):
+        await action(hass, "set_file_order", filenames=names)
+    assert mock_ble.order_writes == [], "nothing sent"
+    await action(hass, "set_file_order", filenames=names[:10])
+    assert mock_ble.file_names_in_order() == names[:10]
+    assert not mock_ble.broken
+
+
+async def test_other_devices_keep_longer_play_orders(hass, setup_integration, device):
+    """Only the 12 ft Skelly is known to break; the others keep 255."""
+    while len(device.files) < 12:
+        device.add_file(f"clip{len(device.files) + 1}.mp3")
+    names = [f.name for f in device.files]
+    await action(hass, "set_file_order", filenames=names)
+    assert device.file_names_in_order() == names
+
+
+@needs_ffmpeg
+async def test_12ft_upload_into_a_full_play_order(hass, mock_ble, tone):
+    """The device adds an entry to the order on upload itself, so a full
+    order is shortened first: the new file goes first, the last one drops."""
+    await setup_12ft(hass, mock_ble, files=10)
+    names = [f.name for f in mock_ble.files]
+    await action(hass, "send_file", file_path=str(tone), target_filename="new.mp3")
+    assert mock_ble.file_names_in_order() == ["new.mp3", *names[:9]]
+    assert not mock_ble.broken, "the order never reached 11 entries"
+
+
+@needs_ffmpeg
+async def test_upload_refused_in_show_mode(hass, setup_integration, device, tone):
+    from custom_components.skelly_ultra.const import SHOW_MODE_MESSAGE
+
+    device.show_mode = 1
+    with pytest.raises(HomeAssistantError, match="show \\(demo\\) mode"):
+        await action(hass, "send_file", file_path=str(tone), target_filename="n.mp3")
+    assert "n.mp3" not in [f.name for f in device.files]
+    assert SHOW_MODE_MESSAGE
+    # Read fresh: once the user leaves show mode, the upload works at once
+    device.show_mode = 0
+    await action(hass, "send_file", file_path=str(tone), target_filename="n.mp3")
+    assert device.file("n.mp3").data
+
+
+async def test_format_reports_show_mode(hass, setup_integration, device, caplog):
+    device.format_turns_on_show_mode = True
+    await hass.services.async_call(DOMAIN, "format_device", {"confirm": True}, blocking=True)
+    await hass.async_block_till_done()
+    assert "show (demo) mode" in caplog.text
+
+
+async def test_show_mode_reported_after_startup(hass, setup_integration, device, caplog):
+    """Not only on the first update: the device can go into show mode later."""
+    coordinator = setup_integration.runtime_data.coordinator
+    assert "show (demo) mode" not in caplog.text
+    device.show_mode = 1
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert "show (demo) mode" in caplog.text
+    assert coordinator.data["show_mode"] == 1

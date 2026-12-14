@@ -142,6 +142,14 @@ class FakeSkellyDevice:
         # number the files by cluster again, so the new file takes a lower
         # serial and the files after it move up (seen on the 12 ft Skelly).
         self.next_upload_cluster: int | None = None
+        # Like the 12 ft Skelly (v14): a play order this long or longer
+        # breaks the device, whether HA writes it or the device makes it on
+        # an upload. Its file count then reads 92 (0x5C) until a format.
+        # None: no limit.
+        self.order_breaks_at: int | None = None
+        self.broken = False
+        # Like the 12 ft Skelly: a format turns show (demo) mode on
+        self.format_turns_on_show_mode = False
 
     @property
     def order(self) -> list[int]:
@@ -152,6 +160,8 @@ class FakeSkellyDevice:
     def order(self, serials: list[int]) -> None:
         names = {f.index: f.name for f in self.files}
         self._order = [(s, names.get(s, "")) for s in serials]
+        if self.order_breaks_at is not None and len(serials) >= self.order_breaks_at:
+            self.broken = True
 
     # ---- helpers for tests -------------------------------------------------
 
@@ -346,7 +356,7 @@ class FakeSkellyDevice:
         self._notify(
             b"\xbb\xd2"
             + self.capacity_kb.to_bytes(4, "big")
-            + bytes([len(self.files), self.action_mode])
+            + bytes([0x5C if self.broken else len(self.files), self.action_mode])
         )
 
     def _cmd_AAFD(self, p):
@@ -447,6 +457,9 @@ class FakeSkellyDevice:
     def _cmd_AAC8(self, p):  # format: every file goes, and the play order
         self.files = []
         self.order = []
+        self.broken = False
+        if self.format_turns_on_show_mode:
+            self.show_mode = 1
         self._notify(b"\xbb\xc8\x00")
 
     def _cmd_AAC7(self, p):  # delete
@@ -475,6 +488,8 @@ class FakeSkellyDevice:
         size = int.from_bytes(p[0:4], "big")
         count = int.from_bytes(p[4:6], "big")
         name = self._name_after(p, 6, with_length=False)
+        if self.show_mode:
+            return  # like the 12 ft Skelly: no reply at all in show mode
         self._upload = {"name": name, "size": size, "count": count, "chunks": {}}
         self._notify(b"\xbb\xc0\x00" + bytes(4))
 

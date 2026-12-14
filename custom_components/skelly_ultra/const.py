@@ -1,6 +1,6 @@
 """Constants for the Skelly Ultra integration."""
 
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
 DOMAIN = "skelly_ultra"
 
@@ -89,7 +89,20 @@ class DeviceProfile(TypedDict):
     # Missing capabilities are off. Firmware below the lowest tested version
     # counts as not capable; newer, untested versions count as capable.
     capabilities: dict[str, int]
+    # The most entries a play order may have. Writing a longer one breaks
+    # the device (PROTOCOL.md section 11). Missing: MAX_PLAY_ORDER.
+    max_play_order: NotRequired[int]
 
+
+# The count of a play order is sent as a single byte
+MAX_PLAY_ORDER = 255
+
+# Shown when the device is in show (demo) mode, which a format turns on
+SHOW_MODE_MESSAGE = (
+    "The Skelly is in show (demo) mode, so it doesn't take uploads. To leave "
+    "show mode, hold the button on the Skelly for about 10 seconds until it "
+    "beeps."
+)
 
 # Device profiles. Each profile drives entity creation at setup time.
 DEVICE_PROFILES: dict[str, DeviceProfile] = {
@@ -182,6 +195,9 @@ DEVICE_PROFILES: dict[str, DeviceProfile] = {
             CAPABILITY_SET_ALL_LIGHTS: 14,
             CAPABILITY_JAW_DATA: 14,
         },
+        # An order of 11 or more entries made the file count read 92 and
+        # broke the jaw, on 2026-12-03 and 2026-12-13 (firmware v14)
+        "max_play_order": 10,
     },
     DEVICE_TYPE_LILY: {
         "display_name": "Lethal Lily",
@@ -246,6 +262,11 @@ DEVICE_PROFILES: dict[str, DeviceProfile] = {
         },
     },
 }
+
+
+def max_play_order(profile: DeviceProfile) -> int:
+    """Return the most entries a play order may have on this device."""
+    return profile.get("max_play_order", MAX_PLAY_ORDER)
 
 
 def has_capability(

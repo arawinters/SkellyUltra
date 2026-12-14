@@ -9,6 +9,7 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
+from .const import MAX_PLAY_ORDER, max_play_order
 from .data import skelly_data
 from .file_settings import async_load_file_list_for_change
 from .skelly_ultra_pkg import parser
@@ -18,8 +19,9 @@ _LOGGER = logging.getLogger(__name__)
 # Delay between the per-file order writes, which the device doesn't acknowledge.
 FILE_ORDER_WRITE_DELAY = 0.05
 
-# The count of enabled files is sent as a single byte.
-MAX_ENABLED_FILES = 255
+# The count of enabled files is sent as a single byte. A device profile can
+# set a lower limit (const.max_play_order).
+MAX_ENABLED_FILES = MAX_PLAY_ORDER
 
 
 def _resolve_files(
@@ -69,10 +71,6 @@ async def async_set_file_order(
     wanted: list[Any] = filenames or file_indices or []
     if not wanted:
         raise HomeAssistantError("At least one file must be enabled")
-    if len(wanted) > MAX_ENABLED_FILES:
-        raise HomeAssistantError(
-            f"At most {MAX_ENABLED_FILES} files can be enabled, got {len(wanted)}"
-        )
     duplicates = sorted({str(x) for x in wanted if wanted.count(x) > 1})
     if duplicates:
         raise HomeAssistantError(
@@ -80,6 +78,7 @@ async def async_set_file_order(
         )
 
     coordinator = skelly_data(hass, entry_id).coordinator
+    _check_order_length(coordinator, len(wanted))
 
     # Holding the lock keeps coordinator polling and other writes out while
     # the files are looked up and the order is written and read back.
@@ -92,15 +91,28 @@ async def async_set_file_order(
     return [{"file_index": i, "filename": names.get(i)} for i in file_order]
 
 
+def _check_order_length(coordinator: Any, length: int) -> None:
+    """Refuse a play order longer than the device takes."""
+    limit = max_play_order(coordinator.profile)
+    if length > limit:
+        raise HomeAssistantError(
+            f"At most {limit} files can be enabled on this device, got {length}"
+        )
+
+
 async def async_write_file_order(
     adapter: Any, coordinator: Any, files: list[parser.FileInfoEvent]
 ) -> list[int]:
     """Write `files` as the play order and return the order read back.
 
     The caller must hold coordinator.action_lock. Files left out are
-    disabled. Raises HomeAssistantError if a file has no name or the order
-    can't be read back; errors from the writes are passed on.
+    disabled. Raises HomeAssistantError if the order is longer than the
+    device takes, a file has no name or the order can't be read back;
+    errors from the writes are passed on.
     """
+    # Every play order write comes here, so the device's limit holds for
+    # uploads and deletes too
+    _check_order_length(coordinator, len(files))
     # The device addresses files by name too (the web controller refuses
     # nameless files as well)
     nameless = [str(f.file_index) for f in files if not f.name.strip()]

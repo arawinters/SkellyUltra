@@ -77,6 +77,15 @@ async def async_format_device(hass: HomeAssistant, entry_id: str) -> None:
                 cap.file_count,
                 cap.capacity_kb,
             )
+            # A format turns show (demo) mode on, and in show mode the
+            # device ignores uploads; say so rather than leave it to the
+            # next upload to time out
+            try:
+                params = await adapter.client.get_device_params(timeout=5.0)
+            except Exception as err:  # noqa: BLE001 - the format is done
+                _LOGGER.debug("Couldn't read show mode after the format: %r", err)
+            else:
+                coordinator.note_show_mode(params.show_mode)
             if cap.file_count:
                 await coordinator.async_refresh_file_list(lock_held=True)
             else:

@@ -35,10 +35,15 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.util import raise_if_invalid_path, slugify
 
-from .const import CAPABILITY_JAW_DATA, DOMAIN, UPLOAD_FOLDER
+from .const import (
+    CAPABILITY_JAW_DATA,
+    DOMAIN,
+    SHOW_MODE_MESSAGE,
+    UPLOAD_FOLDER,
+    max_play_order,
+)
 from .data import get_skelly_data, skelly_data
 from .file_order import (
-    MAX_ENABLED_FILES,
     async_write_file_order,
     enabled_files,
     find_files_again,
@@ -466,6 +471,7 @@ async def async_upload_audio(
             # A file may have started playing during the conversion, or
             # while this upload waited for the lock
             check_not_playing(coordinator, f"take {target_filename}")
+            await _async_check_not_in_show_mode(adapter, coordinator)
 
             # Store in hass.data for potential cancellation
             transfers[entry_id] = transfer_manager
@@ -539,6 +545,31 @@ async def async_upload_audio(
                         "the play order can't be put right afterwards",
                         target_filename,
                     )
+                    previous_order = None
+
+            # A new file makes the device add an entry to its play order
+            # itself, so a full order would grow past what the device takes.
+            # Shorten it first: its last file is disabled.
+            limit = max_play_order(coordinator.profile)
+            if previous_order is not None and len(previous_order) >= limit:
+                enabled_before = enabled_before[: limit - 1]
+                dropped = [
+                    f.name
+                    for f in enabled_files(coordinator.file_list, previous_order)
+                    if f not in enabled_before
+                ]
+                _LOGGER.warning(
+                    "The play order is full (%d entries, the most this device "
+                    "takes), so %s is disabled to make room for %s",
+                    len(previous_order),
+                    ", ".join(dropped) or "its last entry",
+                    target_filename,
+                )
+                if enabled_before:
+                    previous_order = await async_write_file_order(
+                        adapter, coordinator, enabled_before
+                    )
+                else:
                     previous_order = None
 
             await transfer_manager.send_file(
@@ -871,6 +902,23 @@ async def async_resend_jaw_data(
     }
 
 
+async def _async_check_not_in_show_mode(adapter: Any, coordinator: Any) -> None:
+    """Refuse an upload while the device is in show (demo) mode.
+
+    The device ignores the upload then (no reply to C0), and a format turns
+    show mode on. It is read fresh, since the user may have just left it.
+    If it can't be read, the upload goes ahead.
+    """
+    try:
+        params = await adapter.client.get_device_params(timeout=5.0)
+    except Exception as err:  # noqa: BLE001 - don't block uploads on it
+        _LOGGER.debug("Couldn't read show mode before the upload: %r", err)
+        return
+    coordinator.note_show_mode(params.show_mode)
+    if params.show_mode == 1:
+        raise HomeAssistantError(SHOW_MODE_MESSAGE)
+
+
 async def _async_put_new_file_first(
     adapter: Any,
     coordinator: Any,
@@ -914,7 +962,16 @@ async def _async_put_new_file_first(
             for f in find_files_again(file_list, enabled_before)
             if f.file_index != new_file.file_index
         ]
-        files = files[:MAX_ENABLED_FILES]
+        limit = max_play_order(coordinator.profile)
+        if len(files) > limit:
+            _LOGGER.warning(
+                "The device takes at most %d files in its play order, so %s "
+                "were left out after uploading %s",
+                limit,
+                ", ".join(f.name for f in files[limit:]),
+                filename,
+            )
+            files = files[:limit]
 
         wanted = [f.file_index for f in files]
         current = coordinator.data.get("file_order") if coordinator.data else None
