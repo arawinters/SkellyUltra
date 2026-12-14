@@ -446,6 +446,24 @@ The play order is the list of serials the device plays in turn; BBD1 reports it.
 - To write an order, send one C9 per enabled file. The app does this in a tight loop when the user reorders, or one every 100 ms after a delete, then reads D1 back.
 - An **empty order** is a single C9 with total 0, position 0, serial 0 and the name `"0"`.
 
+**At most 10 entries on the 12 ft Skelly.** On firmware v14, a play order of 11 or more entries breaks the device. Seen twice:
+
+| | Order written | BBD2 file count | Afterwards |
+|---|---|---|---|
+| 2026-12-03 | 13 or more entries, at 17:54:50 | 92 at 17:55:20 (was 27) | The jaw stopped moving. |
+| 2026-12-13 | 11 entries, `set_file_order`, at 15:05:38 | 92 at 15:06:08 (was 11) | The jaw moved wrongly; after CD was sent again, C6 got no reply and nothing played. |
+
+- 92 is `0x5C`, the first byte of the name marker that every C9 carries. So the order probably overruns its space on the device into the file count (*unverified*).
+- The file list (BBD0) still lists the right files, and the order reads back in full.
+- Only a format (C8) put it right; a power cycle didn't.
+- An order of 10 entries, made by the device itself on an upload, didn't break it.
+- Whether the device's own playback order can safely have 11 entries is *unknown*, so this integration keeps it at 10 too (below).
+
+This integration keeps the play order of a 12 ft Skelly to 10 entries (`max_play_order` in its device profile; other devices keep 255):
+- `set_file_order` refuses a longer order.
+- Every play order write checks it.
+- Before uploading a new file into a full order, it writes the order without its last entry, since the device adds one entry for the new file itself (below). That last file is disabled.
+
 **After an upload of a new file**, the firmware rewrites the order wrongly: from `[3, 1]` it makes `[4, 1, 1]`.
 - The first previously enabled file is lost, and the last one is listed twice.
 - Overwrites leave the order alone.
@@ -460,7 +478,14 @@ The play order is the list of serials the device plays in turn; BBD1 reports it.
 - **After a delete, the serials change.** Seen on the 12 ft Skelly: the files after the deleted one move down a serial (the file at 16 became 15, then 14 after a second delete). Whether every later file moves down by one, or only the last file moves into the gap, is *unknown*: there was only one later file. Clusters are flash locations and are assumed to stay put.
 - **The device doesn't take the deleted file out of the play order.** The entries of files that moved follow their files to the new serials, but the deleted file's entry keeps its old serial, which may now belong to another file or to none. From `[8, 16, 15, 14, …]`, deleting 15 and then 14 gave `[8, 14, 15, 14, …]`: 15 is a serial no file has, and 14 is listed twice. Since C9 carries the name, the device probably keeps each entry's name and matches it to the files again; an entry whose file is gone keeps its old serial.
 - This integration remembers the enabled files before a delete and afterwards writes them again, minus the deleted one, finding each by cluster and name rather than by its old serial.
-- **C8** formats the storage: every file goes, the default sounds included. The app lists it as a factory reset. Whether the default sounds come back is *unknown*, and they can't be downloaded from the device.
+- **C8** formats the storage: every file goes, the default sounds included. The app lists it as a factory reset. The default sounds can't be downloaded from the device. On the 12 ft Skelly (v14) they come back after a format:
+  - 2026-12-12: BBD2 counted 6 and BBD0 listed them as Default Sound 1–6, with the order `[1..5]`.
+  - 2026-12-13: BBD2 counted 6 and D1 read `[1..5]`, but D0 got no BBD0 at all. After the first upload, BBD0 listed only the new file while BBD2 counted 7. The defaults stayed counted but never listed, so they can't be deleted. This did no harm that was seen.
+- **A format turns show (demo) mode on** (12 ft Skelly, v14, 2026-12-12 and 2026-12-13; BBE0 byte 20 = 1 after the format, 0 after the button was held).
+  - **What then fails:** the device ignores C0 (no BBC0, so no upload starts), and D0 can go unanswered. Reads such as D1, D2 and E0 still answer.
+  - **What doesn't fix it:** a power cycle.
+  - **The fix:** hold the device's button for about 10 s until it beeps.
+  - **What this integration does:** reads show mode after a format and logs it, and reports it whenever the device goes into it. Before an upload it reads BBE0 again and refuses in show mode with the instructions.
 - This integration sends C8 from the `format_device` action (it needs `confirm: true`), from the Skelly panel's Format button (which calls that action after a warning dialog) and from the Format Device button, which only warns on its first press and formats on a second press within 30 s. Both wait for BBC8, then read D2 before D0, since a device with no files may send no BBD0 at all.
 
 ## 13. Jaw movement data (CD)
@@ -536,6 +561,7 @@ The app asks LAME for 16 kbps; LAME raises it to 32, the lowest bitrate MPEG-1 a
 | **New file and the play order** | Uploading a new file garbles the play order ([§11](#11-play-order)). |
 | **Delete and the play order** | Deleting a file renumbers the files after it and leaves the deleted file's serial in the play order ([§12](#12-playback-delete-and-format)). |
 | **Settings after power-up** | After a power-up the device may show a different look than it reports in BBE1, until the first light write. This integration's "HA controls settings" option sends the live settings on every connect for that reason. |
-| **Show mode** | With show (demo) mode on (BBE0 byte 20), the device plays its demo. The app doesn't upload then, and this integration asks for normal mode. Holding the device's button for about 10 s leaves show mode. |
+| **Show mode** | With show (demo) mode on (BBE0 byte 20), the device plays its demo, ignores uploads (no reply to C0) and may not answer D0. A format turns it on ([§12](#12-playback-delete-and-format)). The app doesn't upload then, and this integration refuses to. Holding the device's button for about 10 s leaves show mode. |
+| **Long play order** | On the 12 ft Skelly, a play order of 11 or more entries breaks the file count (92) and the jaw until a format ([§11](#11-play-order)). |
 | **Stray file info** | A BBD0 can arrive outside a D0 listing, and a listing's total can change midway when files change. Clients should start a listing over when the total changes. |
 | **Lost connection** | The 12 ft Skelly occasionally resets itself (the link drops with "Remote User Terminated"); the cause is on the device side. |

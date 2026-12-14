@@ -20,7 +20,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .client_adapter import SkellyClientAdapter
-from .const import DOMAIN, has_capability
+from .const import DOMAIN, SHOW_MODE_MESSAGE, has_capability
 from .helpers import DeviceLoggerAdapter, files_updated_signal, get_device_profile
 from .order_memory import OrderMemory, resolve_file_order
 from .playback_guard import PlaybackGuard
@@ -82,6 +82,8 @@ class SkellyCoordinator(DataUpdateCoordinator):
         # Firmware version number (e.g. 68 for v68), read on every connect;
         # None until a device answered
         self.firmware_version: int | None = None
+        # Show mode as last read (BBE0), None until read
+        self._show_mode: int | None = None
         self.settings_sync = SettingsSync(self, entry, self._logger)
         # The last whole play order, since the device reports 11 entries at most
         self.order_memory = OrderMemory(hass, entry.entry_id)
@@ -97,6 +99,21 @@ class SkellyCoordinator(DataUpdateCoordinator):
         adapter.register_reconnected_callback(self._on_device_reconnected)
         adapter.register_connected_hook(self._async_on_connected)
         self._logger.debug("SkellyCoordinator initialized for adapter: %s", adapter)
+
+    def note_show_mode(self, show_mode: int | None) -> None:
+        """Report the device going into or out of show (demo) mode.
+
+        Logged each time it goes in, not just at startup: a format turns
+        show mode on (PROTOCOL.md section 12), and the device then ignores
+        uploads and may not list its files.
+        """
+        if show_mode is None or show_mode == self._show_mode:
+            return
+        self._show_mode = show_mode
+        if show_mode == 1:
+            self._logger.error(SHOW_MODE_MESSAGE)
+        elif show_mode == 0 and self.data is not None:
+            self._logger.warning("Device left show mode")
 
     def has_capability(self, capability: str) -> bool:
         """Return whether the device's type and firmware have capability.
@@ -752,12 +769,7 @@ class SkellyCoordinator(DataUpdateCoordinator):
                     getattr(device_params, "show_mode", None) if device_params else None
                 )
 
-                # Check if device is in show mode (show_mode=1) on initial update
-                if show_mode == 1 and self.data is None:
-                    self._logger.error(
-                        "Device is in SHOW MODE - This integration requires the device to be in normal mode. "
-                        "To switch out of show mode, hold the button on the Skelly device for about 10 seconds until it beeps."
-                    )
+                self.note_show_mode(show_mode)
 
                 data = {
                     "volume": vol,
@@ -776,6 +788,9 @@ class SkellyCoordinator(DataUpdateCoordinator):
                     **self._file_order_data(order_reply),
                     # pin_code is the Bluetooth pairing PIN (e.g., "1234")
                     "pin_code": pin_code,
+                    # 1 while the device is in show (demo) mode, which a
+                    # format turns on; uploads are refused then
+                    "show_mode": show_mode,
                     # Firmware version as shown, e.g. "v68"; read on connect
                     "firmware_version": format_firmware_version(self.firmware_version),
                     # lights is a list of small dicts with brightness, rgb, effect_type, color_cycle, and effect_speed
