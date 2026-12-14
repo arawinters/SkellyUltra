@@ -1,6 +1,6 @@
 name: Assign PRs
 
-# Assigns every new pull request to the repository owner.
+# Assigns new pull requests opened by the repository owner to the owner.
 # pull_request_target gives the token write access for PRs from forks too.
 # It's safe here because the job never checks out or runs the PR's code.
 on:
@@ -12,6 +12,9 @@ permissions:
 
 jobs:
   assign:
+    # Only PRs opened by the owner's account: the owner's own, and those
+    # Claude Code opens through it. Other contributors' PRs are left alone.
+    if: github.event.pull_request.user.login == github.repository_owner
     runs-on: ubuntu-latest
     steps:
       - name: Assign the repository owner
