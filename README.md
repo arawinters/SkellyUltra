@@ -8,6 +8,16 @@ See the [Quick Start Guide](QUICK_START.md) or keep reading for detailed instruc
 
 There is a companion project that provides a fully web browser-based controller here https://github.com/martinecker/SkellyUltraWebController
 
+> [!IMPORTANT]
+> **What this fork is tested on.** This repository is a fork of [martinecker/SkellyUltra](https://github.com/martinecker/SkellyUltra). The changes made in this fork are tested live on **one device only**: the Home Depot **12 ft Skelly** that's controlled by the phone app (Bluetooth), on firmware **v14**. They're also tested against the device simulator in `tests/`.
+>
+> For every other device (the 6.5 ft Ultra Skelly, Lethal Lily and Ultra Santa), this fork keeps the device-specific settings from upstream unchanged and assumes they're correct. That covers each device's profile in `const.py`: its eye icons, lights, movements and the firmware versions its features need. None of them has been checked on real hardware here.
+>
+> Some fixes in this fork apply only to the 12 ft Skelly, because only it was seen failing:
+> - **Play order:** at most 10 clips can be enabled. On v14, a longer play order broke its file count and mouth until a format.
+>
+> Other devices keep upstream's behavior for these, and limits like this are unknown for them. See [PROTOCOL.md](PROTOCOL.md) for what was seen on the 12 ft Skelly, and how sure each finding is.
+
 ## 📑 Table of Contents
 
 - [✨ Features](#-features)
