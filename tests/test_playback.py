@@ -119,6 +119,42 @@ async def test_polling_resumes_if_end_of_file_is_missed(
     assert queries(device) > before
 
 
+async def test_player_goes_idle_if_the_device_ignores_play(
+    hass, setup_integration, device
+):
+    """The Skelly sometimes ignores a Play and never reports a start.
+
+    The player shows "playing" as soon as Play is sent; once the guard gives
+    up waiting for the start report, it must go idle again, or automations
+    that wait for an idle Skelly skip every trigger (2026-12-14).
+    """
+    entry = setup_integration
+    eid = player(hass, entry)
+    device.answers_play = False
+    await hass.services.async_call(
+        "media_player",
+        "select_source",
+        {ATTR_ENTITY_ID: eid, "source": "laugh.mp3"},
+        blocking=True,
+    )
+    await hass.services.async_call(
+        "media_player", "media_play", {ATTR_ENTITY_ID: eid}, blocking=True
+    )
+    assert hass.states.get(eid).state == MediaPlayerState.PLAYING
+    assert coordinator(hass, entry).playback is None  # no start reported
+
+    await advance(hass, 11)  # past the 10 s wait for the start report
+    assert hass.states.get(eid).state == MediaPlayerState.IDLE
+
+    # And the next Play works normally once the device answers again
+    device.answers_play = True
+    await hass.services.async_call(
+        "media_player", "media_play", {ATTR_ENTITY_ID: eid}, blocking=True
+    )
+    await wait_for(hass, lambda: coordinator(hass, entry).playback is not None)
+    assert hass.states.get(eid).state == MediaPlayerState.PLAYING
+
+
 async def test_play_file_action_after_drop_reconnects(hass, setup_integration, device):
     device.drop_connection()
     await hass.async_block_till_done()
