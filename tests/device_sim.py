@@ -93,6 +93,9 @@ class FakeSkellyDevice:
         # F1 (set all lights): False makes the device ignore it, as the v66
         # Ultra presumably does
         self.knows_set_all_lights = True
+        # False: the device ignores a Play (C6 with playing = 1) and sends no
+        # BBC6, as the 12ft Skelly sometimes does (2026-12-13 and 12-14)
+        self.answers_play = True
         self.live_name = "Skelly(Live)"
         self.pin_code = "1234"
         self.channels = [1, 1, 0, 0, 0, 0]
@@ -426,6 +429,8 @@ class FakeSkellyDevice:
     def _cmd_AAC6(self, p):
         index = int.from_bytes(p[0:2], "big")
         playing = p[2] == 1
+        if playing and not self.answers_play:
+            return
         f = next((f for f in self.files if f.index == index), None)
         duration = f.duration if f else 0
         self.playback.append(Playback(index, playing))

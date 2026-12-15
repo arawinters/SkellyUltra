@@ -158,14 +158,22 @@ class PlaybackGuard:
         """Force-resume polling if no 'playback stopped' event arrived in time."""
         self._timer = None
         was_active = self._active
+        had_playback = self._playback is not None
         # Inactive before on_changed runs, so listeners see playback ended
         self._active = False
+        self._play_sent_at = None
         self._set_playback(None)
         if was_active:
             self._logger.warning(
                 "Playback-active flag timed out without a stop event; "
                 "resuming device polling"
             )
+            # When the device never reported the file starting, there was no
+            # playback to clear, so _set_playback didn't tell listeners. Tell
+            # them anyway: the Internal Files player shows "playing" from the
+            # moment Play is sent and goes idle only on this (2026-12-14).
+            if not had_playback:
+                self._on_changed()
             self._on_ended()
 
     def stop_timer(self) -> None:
