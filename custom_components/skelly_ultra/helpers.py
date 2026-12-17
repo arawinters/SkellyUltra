@@ -259,13 +259,26 @@ def get_device_info(hass: HomeAssistant, entry: ConfigEntry) -> DeviceInfo | Non
     )
 
 
+def device_info_fields(device_info: DeviceInfo) -> dict[str, Any]:
+    """Return the fields set in a DeviceInfo as a plain dict.
+
+    DeviceInfo was a TypedDict (a plain dict at runtime) until Home Assistant
+    2026.12, where it became a dataclass whose dict-style access (`.get()`,
+    `**` unpacking) is deprecated and stops working in 2027.12. The dataclass
+    has `as_dict()`, which returns only the fields that are set, the same keys
+    the old dict held; on older releases the dict is copied as it is.
+    """
+    as_dict = getattr(device_info, "as_dict", None)
+    if as_dict is not None:
+        return cast(dict[str, Any], as_dict())
+    return dict(device_info)
+
+
 def get_device_name(entry: ConfigEntry, device_info: DeviceInfo | None) -> str:
     """Derive a device-friendly name for logging and display."""
 
     if device_info:
-        # DeviceInfo is a TypedDict (a plain dict at runtime, no attribute
-        # access), so it must be read via mapping access.
-        device_name = device_info.get("name")
+        device_name = device_info_fields(device_info).get("name")
         if device_name:
             return cast(str, device_name)
 

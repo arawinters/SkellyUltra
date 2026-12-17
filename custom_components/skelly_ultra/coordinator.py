@@ -21,7 +21,12 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 
 from .client_adapter import SkellyClientAdapter
 from .const import DOMAIN, SHOW_MODE_MESSAGE, has_capability
-from .helpers import DeviceLoggerAdapter, files_updated_signal, get_device_profile
+from .helpers import (
+    DeviceLoggerAdapter,
+    device_info_fields,
+    files_updated_signal,
+    get_device_profile,
+)
 from .order_memory import OrderMemory, resolve_file_order
 from .playback_guard import PlaybackGuard
 from .settings_sync import SettingsSync
@@ -161,10 +166,10 @@ class SkellyCoordinator(DataUpdateCoordinator):
         """
         if self.device_info is None or self.firmware_version is None:
             return
+        fields = device_info_fields(self.device_info)
+        fields["sw_version"] = format_firmware_version(self.firmware_version)
         dr.async_get(self.hass).async_get_or_create(
-            config_entry_id=self._entry.entry_id,
-            **self.device_info,
-            sw_version=format_firmware_version(self.firmware_version),
+            config_entry_id=self._entry.entry_id, **fields
         )
 
     def async_update_data_optimistic(self, key: str, value: Any) -> None:
