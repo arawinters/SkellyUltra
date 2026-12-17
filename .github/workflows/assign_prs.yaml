@@ -1,0 +1,25 @@
+name: Assign PRs
+
+# Assigns new pull requests opened by the repository owner to the owner.
+# pull_request_target gives the token write access for PRs from forks too.
+# It's safe here because the job never checks out or runs the PR's code.
+on:
+  pull_request_target:
+    types: [opened, reopened, ready_for_review]
+
+permissions:
+  pull-requests: write
+
+jobs:
+  assign:
+    # Only PRs opened by the owner's account: the owner's own, and those
+    # Claude Code opens through it. Other contributors' PRs are left alone.
+    if: github.event.pull_request.user.login == github.repository_owner
+    runs-on: ubuntu-latest
+    steps:
+      - name: Assign the repository owner
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          OWNER: ${{ github.repository_owner }}
+        run: gh pr edit "$PR_URL" --add-assignee "$OWNER"
